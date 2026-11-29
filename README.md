@@ -10,6 +10,12 @@ Download the Windows package and Android APK from the [NyxLink releases page](ht
 2. Open **NyxLink-Windows.exe**. If Windows Firewall asks, allow access on your private network. The companion normally runs as your Windows user.
 3. On your Android phone, download and open **NyxLink-Android.apk**. If Android asks, allow installation from the app you used to download it, then return to the APK and install it. The APK supports ARM64 devices running Android 8 or later.
 
+### Updating from an older version (no uninstall required)
+
+- **Windows PC:** Download and double-click **Update-NyxLink.bat** from the [latest release](https://github.com/Demonjane-jpg/NyxLink/releases/latest). It automatically finds your existing NyxLink folder, closes NyxLink, downloads and replaces the files in place (keeping all paired devices and settings), and relaunches NyxLink.
+- **Android Phone:** Just download and tap the latest **NyxLink-Android.apk**. Android updates in place over your existing app without uninstalling or losing your PC pairing.
+- Starting with **v0.1.7**, both the Windows app and Android app automatically check for future updates and let you download them in one click.
+
 ## Fix black screen for Discord & shows (no phone required)
 
 You do **not** need to connect or pair an Android phone to use NyxLink's browser black-screen fix (for example, if you only want to fix black screens when **screen sharing Netflix, Hulu, Disney+, or Crunchyroll on Discord**).
