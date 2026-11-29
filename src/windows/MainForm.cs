@@ -44,6 +44,20 @@ public sealed class MainForm : Form
             await Task.Run(() => CinemaMode.SetEdgeHardwareAcceleration(nextEnabled, restartBrowser: true));
             status.Text = nextEnabled ? "Edge graphics acceleration restored." : "Edge DRM black-screen fix applied! Edge restarted with your tabs.";
         }));
+        buttons.Controls.Add(Button("Fix Other Browsers", async () => {
+            var others = CinemaMode.GetOtherInstalledBrowsers();
+            if (others.Count == 0)
+            {
+                status.Text = "No other supported browsers (Chrome, Brave, Opera, Vivaldi, Firefox) detected.";
+                return;
+            }
+            var anyEnabled = others.Any(CinemaMode.IsBrowserHardwareAccelerationEnabled);
+            var nextEnabled = !anyEnabled;
+            var names = string.Join(", ", others.Select(b => b.Name));
+            status.Text = (nextEnabled ? "Restoring graphics acceleration for: " : "Applying black-screen fix for: ") + names + "...";
+            await Task.Run(() => CinemaMode.SetAllOtherBrowsersHardwareAcceleration(nextEnabled, restartRunningOnly: true));
+            status.Text = (nextEnabled ? "Graphics acceleration restored for: " : "Black-screen fix applied for: ") + names + "!";
+        }));
         buttons.Controls.Add(Button("Developer Dashboard", () => { new DeveloperDashboardForm().Show(); return Task.CompletedTask; }));
         root.Controls.Add(buttons); root.Controls.Add(status);
         root.Controls.Add(new Label { Text = "Monitors (display settings are never changed)", AutoSize = true }); root.Controls.Add(monitors);

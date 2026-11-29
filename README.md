@@ -12,12 +12,14 @@ Download the Windows package and Android APK from the [NyxLink releases page](ht
 
 ## Fix black screen for Discord & shows (no phone required)
 
-You do **not** need to connect or pair an Android phone to use NyxLink's Edge black-screen fix (for example, if you only want to fix black screens when **screen sharing Netflix, Hulu, Disney+, or Crunchyroll on Discord**).
+You do **not** need to connect or pair an Android phone to use NyxLink's browser black-screen fix (for example, if you only want to fix black screens when **screen sharing Netflix, Hulu, Disney+, or Crunchyroll on Discord**).
+
+**Supported browsers:** Microsoft Edge, Google Chrome, Brave, Opera, Opera GX, Vivaldi, and Mozilla Firefox.
 
 1. Open **NyxLink-Windows.exe** on your PC (no phone connection or pairing required).
-2. Click **Fix Edge Black Screen**.
-3. NyxLink turns off Microsoft Edge's hardware graphics acceleration (`edge://settings/system`) and restarts your regular Edge browser with your existing tabs, theme, and logins intact.
-4. You can close NyxLink afterward — the fix stays active for Discord screen sharing (share the **Microsoft Edge application window** in Discord so audio is included). Click **Fix Edge Black Screen** again anytime to re-enable graphics acceleration.
+2. Click **Fix Edge Black Screen** (for Microsoft Edge) or **Fix Other Browsers** (for Chrome, Brave, Opera, Opera GX, Vivaldi, and Firefox).
+3. NyxLink turns off hardware graphics acceleration for the selected browser(s) and restarts any open browser with your existing tabs, theme, and logins intact.
+4. You can close NyxLink afterward — the fix stays active for Discord screen sharing (share the **browser application window** in Discord so audio is included). Click the same button again anytime to re-enable graphics acceleration.
 
 ## Pair and connect
 

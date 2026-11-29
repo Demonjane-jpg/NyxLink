@@ -2120,6 +2120,51 @@ public final class NyxMenuDialog {
         };
         renderEdgeFix[0].run();
 
+        LinearLayout otherBrowsersContainer = new LinearLayout(activity);
+        otherBrowsersContainer.setOrientation(LinearLayout.VERTICAL);
+        list.addView(otherBrowsersContainer);
+
+        final org.json.JSONArray[] otherBrowsersState = { null };
+        final Runnable[] renderOtherBrowsers = new Runnable[1];
+        renderOtherBrowsers[0] = () -> {
+            otherBrowsersContainer.removeAllViews();
+            org.json.JSONArray arr = otherBrowsersState[0];
+            if (arr == null || arr.length() == 0) return;
+
+            otherBrowsersContainer.addView(createSectionHeader(activity, "Fix Black Screen in Other Browsers"));
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject b = arr.optJSONObject(i);
+                if (b == null) continue;
+                final int idx = i;
+                final String bId = b.optString("id", "");
+                final String bName = b.optString("name", bId);
+                final boolean hwOn = b.optBoolean("hwAccelEnabled", true);
+                String rowLabel = hwOn
+                        ? ("Fix " + bName + " Black Screen")
+                        : (bName + " Fixed (Tap to Restore Graphics Accel)");
+                otherBrowsersContainer.addView(createMenuItemRow(activity, rowLabel, !hwOn, true, () -> {
+                    if (companion == null) return;
+                    final boolean targetEnabled = !hwOn;
+                    Toast.makeText(activity, (targetEnabled ? "Restoring " : "Fixing ") + bName + "...", Toast.LENGTH_SHORT).show();
+                    new Thread(() -> {
+                        try {
+                            companion.post("cinema/browser-hw-accel", new JSONObject()
+                                    .put("browserId", bId)
+                                    .put("enabled", targetEnabled)
+                                    .put("restart", true));
+                            b.put("hwAccelEnabled", targetEnabled);
+                            activity.runOnUiThread(() -> {
+                                if (dialog.isShowing()) renderOtherBrowsers[0].run();
+                                Toast.makeText(activity, bName + (targetEnabled ? " graphics acceleration restored." : " black-screen fix applied!"), Toast.LENGTH_SHORT).show();
+                            });
+                        } catch (Exception e) {
+                            activity.runOnUiThread(() -> Toast.makeText(activity, "Could not update " + bName, Toast.LENGTH_SHORT).show());
+                        }
+                    }).start();
+                }));
+            }
+        };
+
         if (companion != null) {
             new Thread(() -> {
                 try {
@@ -2127,8 +2172,12 @@ public final class NyxMenuDialog {
                     edgeState[0] = st.optBoolean("edgeHwAccelEnabled", true);
                     edgeState[1] = st.optBoolean("drmBlockingActive", false);
                     edgeState[2] = false;
+                    otherBrowsersState[0] = st.optJSONArray("otherBrowsers");
                     activity.runOnUiThread(() -> {
-                        if (dialog.isShowing()) renderEdgeFix[0].run();
+                        if (dialog.isShowing()) {
+                            renderEdgeFix[0].run();
+                            renderOtherBrowsers[0].run();
+                        }
                     });
                 } catch (Exception ignored) {
                     edgeState[2] = false;

@@ -104,6 +104,18 @@ try
     Check("edge hw accel restores to true", CinemaMode.IsEdgeHardwareAccelerationEnabled(tempEdgeState));
 }
 finally { if (File.Exists(tempEdgeState)) File.Delete(tempEdgeState); }
+var tempFirefoxRoot = Path.Combine(Path.GetTempPath(), $"nyxlink-ff-profiles-{Guid.NewGuid():N}");
+try
+{
+    var tempProfile = Path.Combine(tempFirefoxRoot, "abc123.default-release");
+    Directory.CreateDirectory(tempProfile);
+    File.WriteAllText(Path.Combine(tempProfile, "user.js"), "user_pref(\"custom.keep\", true);\n");
+    Check("firefox hw accel defaults to enabled", CinemaMode.IsFirefoxHardwareAccelerationEnabled(tempFirefoxRoot));
+    Check("firefox hw accel toggles to disabled", CinemaMode.SetFirefoxHardwareAccelerationInProfiles(tempFirefoxRoot, false) && !CinemaMode.IsFirefoxHardwareAccelerationEnabled(tempFirefoxRoot));
+    Check("firefox toggle preserves existing user.js prefs", File.ReadAllText(Path.Combine(tempProfile, "user.js")).Contains("custom.keep"));
+    Check("firefox hw accel restores to enabled", CinemaMode.SetFirefoxHardwareAccelerationInProfiles(tempFirefoxRoot, true) && CinemaMode.IsFirefoxHardwareAccelerationEnabled(tempFirefoxRoot));
+}
+finally { if (Directory.Exists(tempFirefoxRoot)) Directory.Delete(tempFirefoxRoot, true); }
 if (args.Contains("--integration"))
 {
     File.WriteAllText(HostConfig.FilePath("state.json"),JsonSerializer.Serialize(new { root = new { uniqueid = "test", named_devices = new[] { new { name = "test", uuid = "test-id", cert = client.ExportCertificatePem(), enabled = true } } } }));

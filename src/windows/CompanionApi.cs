@@ -71,9 +71,14 @@ public sealed class CompanionApi : IAsyncDisposable
         {
             edgeHwAccelEnabled = CinemaMode.IsEdgeHardwareAccelerationEnabled(),
             drmBlockingActive = host.DrmBlockingActive,
-            edgeInstalled = CinemaMode.FindEdgeExecutable() != null
+            edgeInstalled = CinemaMode.FindEdgeExecutable() != null,
+            otherBrowsers = CinemaMode.GetOtherBrowsersStatus()
         }));
         app.MapPost("/v1/cinema/edge-hw-accel", (EdgeHwAccelCommand command) => Results.Ok(CinemaMode.SetEdgeHardwareAcceleration(command.Enabled, command.Restart)));
+        app.MapPost("/v1/cinema/browser-hw-accel", (BrowserHwAccelCommand command) =>
+            command.BrowserId.Equals("all-other", StringComparison.OrdinalIgnoreCase)
+                ? Results.Ok(CinemaMode.SetAllOtherBrowsersHardwareAcceleration(command.Enabled, command.Restart))
+                : Results.Ok(CinemaMode.SetBrowserHardwareAcceleration(command.BrowserId, command.Enabled, command.Restart)));
         app.MapPost("/v1/cinema/launch", (CinemaLaunchCommand command) => {
             var target = !string.IsNullOrEmpty(command.Url) ? command.Url : command.Service;
             var proc = CinemaMode.Launch(target);
@@ -122,5 +127,6 @@ public sealed class CompanionApi : IAsyncDisposable
     public sealed record AudioRoutingCommand(string Mode);
     public sealed record CinemaLaunchCommand(string? Service, string? Url);
     public sealed record EdgeHwAccelCommand(bool Enabled, bool Restart = true);
+    public sealed record BrowserHwAccelCommand(string BrowserId, bool Enabled, bool Restart = true);
     public sealed record SessionCommand(bool Active, bool PreventSleep);
 }

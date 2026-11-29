@@ -259,4 +259,235 @@ public static class CinemaMode
             explanation = "Windows hardware DRM automatically blacks out video overlays when hardware-accelerated video decode is enabled. Turning it off allows direct desktop capture with full audio and video."
         };
     }
+
+    // ---- Additional Browsers (Chrome, Brave, Opera, Opera GX, Vivaldi, Firefox) ----
+    // Kept strictly separate from the Edge implementation above so Edge behavior is never altered.
+
+    public sealed record BrowserTarget(string Id, string Name, string ProcessName, string[] ExeCandidates, string LocalStatePath, bool IsFirefox = false);
+
+    private static BrowserTarget[] OtherBrowserCatalog()
+    {
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        var pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+
+        return
+        [
+            new BrowserTarget(
+                "chrome", "Google Chrome", "chrome",
+                [
+                    Path.Combine(pf, @"Google\Chrome\Application\chrome.exe"),
+                    Path.Combine(pf86, @"Google\Chrome\Application\chrome.exe"),
+                    Path.Combine(local, @"Google\Chrome\Application\chrome.exe")
+                ],
+                Path.Combine(local, @"Google\Chrome\User Data\Local State")
+            ),
+            new BrowserTarget(
+                "brave", "Brave", "brave",
+                [
+                    Path.Combine(pf, @"BraveSoftware\Brave-Browser\Application\brave.exe"),
+                    Path.Combine(pf86, @"BraveSoftware\Brave-Browser\Application\brave.exe"),
+                    Path.Combine(local, @"BraveSoftware\Brave-Browser\Application\brave.exe")
+                ],
+                Path.Combine(local, @"BraveSoftware\Brave-Browser\User Data\Local State")
+            ),
+            new BrowserTarget(
+                "opera", "Opera", "opera",
+                [
+                    Path.Combine(local, @"Programs\Opera\opera.exe"),
+                    Path.Combine(pf, @"Opera\opera.exe")
+                ],
+                Path.Combine(roaming, @"Opera Software\Opera Stable\Local State")
+            ),
+            new BrowserTarget(
+                "operagx", "Opera GX", "opera",
+                [
+                    Path.Combine(local, @"Programs\Opera GX\opera.exe"),
+                    Path.Combine(pf, @"Opera GX\opera.exe")
+                ],
+                Path.Combine(roaming, @"Opera Software\Opera GX Stable\Local State")
+            ),
+            new BrowserTarget(
+                "vivaldi", "Vivaldi", "vivaldi",
+                [
+                    Path.Combine(local, @"Vivaldi\Application\vivaldi.exe"),
+                    Path.Combine(pf, @"Vivaldi\Application\vivaldi.exe")
+                ],
+                Path.Combine(local, @"Vivaldi\User Data\Local State")
+            ),
+            new BrowserTarget(
+                "firefox", "Mozilla Firefox", "firefox",
+                [
+                    Path.Combine(pf, @"Mozilla Firefox\firefox.exe"),
+                    Path.Combine(pf86, @"Mozilla Firefox\firefox.exe")
+                ],
+                Path.Combine(roaming, @"Mozilla\Firefox\Profiles"),
+                IsFirefox: true
+            )
+        ];
+    }
+
+    public static List<BrowserTarget> GetOtherInstalledBrowsers()
+    {
+        var result = new List<BrowserTarget>();
+        foreach (var b in OtherBrowserCatalog())
+        {
+            if (b.ExeCandidates.Any(File.Exists) || (b.IsFirefox ? Directory.Exists(b.LocalStatePath) : File.Exists(b.LocalStatePath)))
+            {
+                result.Add(b);
+            }
+        }
+        return result;
+    }
+
+    public static bool IsFirefoxHardwareAccelerationEnabled(string profilesRoot)
+    {
+        if (!Directory.Exists(profilesRoot)) return true;
+        try
+        {
+            var profiles = Directory.GetDirectories(profilesRoot);
+            if (profiles.Length == 0) return true;
+            foreach (var dir in profiles)
+            {
+                var userJs = Path.Combine(dir, "user.js");
+                if (File.Exists(userJs))
+                {
+                    var text = File.ReadAllText(userJs);
+                    if (text.Contains("user_pref(\"layers.acceleration.disabled\", true);", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    public static bool SetFirefoxHardwareAccelerationInProfiles(string profilesRoot, bool enabled)
+    {
+        if (!Directory.Exists(profilesRoot)) return false;
+        var updatedAny = false;
+        const string markerStart = "// NyxLink Hardware Acceleration Setting";
+        var prefLine = enabled
+            ? "user_pref(\"layers.acceleration.disabled\", false);"
+            : "user_pref(\"layers.acceleration.disabled\", true);";
+
+        foreach (var dir in Directory.GetDirectories(profilesRoot))
+        {
+            var userJs = Path.Combine(dir, "user.js");
+            var lines = File.Exists(userJs) ? File.ReadAllLines(userJs).ToList() : new List<string>();
+            lines.RemoveAll(l => l.Contains("layers.acceleration.disabled", StringComparison.OrdinalIgnoreCase) || l.Trim() == markerStart);
+            lines.Add(markerStart);
+            lines.Add(prefLine);
+            File.WriteAllLines(userJs, lines);
+            updatedAny = true;
+        }
+        return updatedAny;
+    }
+
+    public static bool IsBrowserHardwareAccelerationEnabled(BrowserTarget browser)
+    {
+        return browser.IsFirefox
+            ? IsFirefoxHardwareAccelerationEnabled(browser.LocalStatePath)
+            : IsEdgeHardwareAccelerationEnabled(browser.LocalStatePath);
+    }
+
+    public static object[] GetOtherBrowsersStatus()
+    {
+        return GetOtherInstalledBrowsers().Select(b => (object)new
+        {
+            id = b.Id,
+            name = b.Name,
+            hwAccelEnabled = IsBrowserHardwareAccelerationEnabled(b),
+            running = Process.GetProcessesByName(b.ProcessName).Length > 0
+        }).ToArray();
+    }
+
+    public static object SetBrowserHardwareAcceleration(string browserId, bool enabled, bool restartBrowser = true)
+    {
+        var target = OtherBrowserCatalog().FirstOrDefault(b => b.Id.Equals(browserId, StringComparison.OrdinalIgnoreCase));
+        if (target == null) return new { success = false, error = "Unsupported browser: " + browserId };
+
+        var wasRunning = Process.GetProcessesByName(target.ProcessName).Length > 0;
+        var shouldRestart = restartBrowser && wasRunning;
+
+        if (wasRunning)
+        {
+            try
+            {
+                foreach (var p in Process.GetProcessesByName(target.ProcessName))
+                {
+                    try { if (p.MainWindowHandle != IntPtr.Zero) p.CloseMainWindow(); } catch { }
+                }
+
+                var deadline = Environment.TickCount64 + 2500;
+                while (Environment.TickCount64 < deadline)
+                {
+                    if (Process.GetProcessesByName(target.ProcessName).Length == 0) break;
+                    Thread.Sleep(150);
+                }
+
+                foreach (var p in Process.GetProcessesByName(target.ProcessName))
+                {
+                    try { p.Kill(entireProcessTree: true); } catch { }
+                }
+
+                Thread.Sleep(350);
+            }
+            catch { }
+        }
+
+        if (target.IsFirefox)
+        {
+            SetFirefoxHardwareAccelerationInProfiles(target.LocalStatePath, enabled);
+        }
+        else
+        {
+            SetHardwareAccelerationInLocalState(target.LocalStatePath, enabled);
+        }
+
+        var restarted = false;
+        if (shouldRestart)
+        {
+            var exe = target.ExeCandidates.FirstOrDefault(File.Exists);
+            if (exe != null)
+            {
+                var startInfo = new ProcessStartInfo { FileName = exe, UseShellExecute = false };
+                if (!target.IsFirefox) startInfo.ArgumentList.Add("--restore-last-session");
+                Process.Start(startInfo);
+                restarted = true;
+            }
+        }
+
+        return new
+        {
+            success = true,
+            id = target.Id,
+            name = target.Name,
+            hwAccelEnabled = enabled,
+            restarted
+        };
+    }
+
+    public static object SetAllOtherBrowsersHardwareAcceleration(bool enabled, bool restartRunningOnly = true)
+    {
+        var installed = GetOtherInstalledBrowsers();
+        var updatedNames = new List<string>();
+        foreach (var b in installed)
+        {
+            SetBrowserHardwareAcceleration(b.Id, enabled, restartBrowser: restartRunningOnly);
+            updatedNames.Add(b.Name);
+        }
+        return new
+        {
+            success = true,
+            hwAccelEnabled = enabled,
+            updated = updatedNames.ToArray()
+        };
+    }
 }
