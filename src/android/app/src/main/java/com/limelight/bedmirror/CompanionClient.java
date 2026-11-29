@@ -120,6 +120,11 @@ public final class CompanionClient {
         return call(timed, new Request.Builder().url(base + route).get().build());
     }
     public JSONObject post(String route, JSONObject body) throws Exception { return call(client, new Request.Builder().url(base + route).post(RequestBody.create(body.toString(), MediaType.get("application/json"))).build()); }
+    public WebSocket newWebSocket(String route, WebSocketListener listener) {
+        String wsUrl = base.replaceFirst("^https://", "wss://") + route;
+        Request request = new Request.Builder().url(wsUrl).build();
+        return client.newWebSocket(request, listener);
+    }
     private JSONObject call(OkHttpClient httpClient, Request request) throws Exception {
         try (Response response = httpClient.newCall(request).execute()) {
             String text = response.body() == null ? "{}" : response.body().string();

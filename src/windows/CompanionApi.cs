@@ -28,6 +28,7 @@ public sealed class CompanionApi : IAsyncDisposable
             }
         });
         app = builder.Build();
+        app.UseWebSockets();
         app.Use(async (context, next) => {
             if (context.Connection.RemoteIpAddress is not { } ip || !HostConfig.IsLocal(ip) || !host.Trusted(await context.Connection.GetClientCertificateAsync())) { context.Response.StatusCode = 403; return; }
             context.Response.Headers.CacheControl = "no-store";
@@ -47,6 +48,7 @@ public sealed class CompanionApi : IAsyncDisposable
             return Results.Ok(new { success = true });
         });
         app.MapGet("/v1/cursor", () => CursorInfo.Read(host));
+        app.MapPost("/v1/cursor/park", () => Results.Ok(CursorInfo.Park(host)));
         app.MapGet("/v1/monitors", () => new { selected = host.Selected, active = host.ActiveCapture(), monitors = host.Monitors });
         app.MapPost("/v1/monitor", async (MonitorCommand command) => { await host.Switch(command.Id); return Results.Ok(new { reconnect = true }); });
         app.MapPost("/v1/monitor/live", async (MonitorCommand command) =>
@@ -62,6 +64,49 @@ public sealed class CompanionApi : IAsyncDisposable
         app.MapPost("/v1/privacy", async () => { await host.Pause(); return Results.Ok(new { privacy = true }); });
         app.MapPost("/v1/resume", async () => { await host.Resume(); return Results.Ok(new { reconnect = true }); });
         app.MapPost("/v1/media", (MediaCommand command) => { AudioControl.Command(command.Action); return Results.Ok(AudioControl.Status()); });
+        app.MapGet("/v1/audio/state", () => Results.Ok(AudioControl.State()));
+        app.MapPost("/v1/audio/routing", (AudioRoutingCommand command) => { AudioControl.SetRoutingMode(command.Mode); return Results.Ok(AudioControl.State()); });
+        app.MapGet("/v1/cinema/guide", () => Results.Ok(CinemaMode.GuideInfo()));
+        app.MapGet("/v1/cinema/status", () => Results.Ok(new
+        {
+            edgeHwAccelEnabled = CinemaMode.IsEdgeHardwareAccelerationEnabled(),
+            drmBlockingActive = host.DrmBlockingActive,
+            edgeInstalled = CinemaMode.FindEdgeExecutable() != null
+        }));
+        app.MapPost("/v1/cinema/edge-hw-accel", (EdgeHwAccelCommand command) => Results.Ok(CinemaMode.SetEdgeHardwareAcceleration(command.Enabled, command.Restart)));
+        app.MapPost("/v1/cinema/launch", (CinemaLaunchCommand command) => {
+            var target = !string.IsNullOrEmpty(command.Url) ? command.Url : command.Service;
+            var proc = CinemaMode.Launch(target);
+            return Results.Ok(new { launched = proc != null, target = CinemaMode.ResolveUrl(target) });
+        });
+        app.Map("/v1/mic/stream", async (HttpContext context) =>
+        {
+            if (!context.WebSockets.IsWebSocketRequest)
+            {
+                context.Response.StatusCode = 400;
+                return;
+            }
+            using var ws = await context.WebSockets.AcceptWebSocketAsync();
+            using var writer = new AudioControl.VirtualCableWriter();
+            var buffer = new byte[8192];
+            try
+            {
+                while (ws.State == System.Net.WebSockets.WebSocketState.Open)
+                {
+                    var result = await ws.ReceiveAsync(new ArraySegment<byte>(buffer), context.RequestAborted);
+                    if (result.MessageType == System.Net.WebSockets.WebSocketMessageType.Close)
+                    {
+                        await ws.CloseAsync(System.Net.WebSockets.WebSocketCloseStatus.NormalClosure, "Closing", CancellationToken.None);
+                        break;
+                    }
+                    if (result.Count > 0 && result.MessageType == System.Net.WebSockets.WebSocketMessageType.Binary)
+                    {
+                        writer.Write(buffer, 0, result.Count);
+                    }
+                }
+            }
+            catch (Exception) { }
+        });
         app.MapPost("/v1/session", (HttpContext context,SessionCommand command) => { host.Session(context.Connection.ClientCertificate!,command.Active,command.PreventSleep); return Results.Ok(new { sleepPrevented = host.Power.Active }); });
         app.MapPost("/v1/forget", async (HttpContext context) =>
         {
@@ -74,5 +119,8 @@ public sealed class CompanionApi : IAsyncDisposable
     public sealed record MonitorCommand(string Id);
     public sealed record LiveMonitorCommand(Guid Ticket);
     public sealed record MediaCommand(string Action);
+    public sealed record AudioRoutingCommand(string Mode);
+    public sealed record CinemaLaunchCommand(string? Service, string? Url);
+    public sealed record EdgeHwAccelCommand(bool Enabled, bool Restart = true);
     public sealed record SessionCommand(bool Active, bool PreventSleep);
 }

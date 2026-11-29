@@ -68,6 +68,42 @@ ReportStore.UpdateStatus(saved.Id, "resolved");
 Check("report status update succeeds", ReportStore.GetAll()[0].Status == "resolved");
 ReportStore.Delete(saved.Id);
 Check("report deletion succeeds", ReportStore.GetAll().Count == 0);
+AudioControl.SetRoutingMode("both");
+Check("audio routing defaults to both", AudioControl.CurrentRoutingMode == "both");
+AudioControl.SetRoutingMode("phoneOnly");
+Check("audio routing switches to phoneOnly", AudioControl.CurrentRoutingMode == "phoneOnly");
+AudioControl.SetRoutingMode("pcOnly");
+Check("audio routing switches to pcOnly", AudioControl.CurrentRoutingMode == "pcOnly");
+AudioControl.SetRoutingMode("both");
+Check("audio routing switches back to both", AudioControl.CurrentRoutingMode == "both");
+Check("virtual cable writer detects installed cable", AudioControl.VirtualCableWriter.IsAvailable());
+using (var cableWriter = new AudioControl.VirtualCableWriter())
+{
+    var testPcm = new byte[1920];
+    cableWriter.Write(testPcm, 0, testPcm.Length);
+}
+Check("virtual cable writer writes sample buffer successfully", true);
+Check("cinema mode resolves netflix", CinemaMode.ResolveUrl("netflix") == "https://www.netflix.com");
+Check("cinema mode resolves disney", CinemaMode.ResolveUrl("disney") == "https://www.disneyplus.com");
+Check("cinema mode resolves crunchyroll", CinemaMode.ResolveUrl("crunchyroll") == "https://www.crunchyroll.com");
+Check("cinema mode resolves bing", CinemaMode.ResolveUrl("bing") == "https://www.bing.com");
+Check("cinema mode detects installed browser (Edge/Chrome)", CinemaMode.FindBrowserExecutable() != null);
+CinemaMode.EnsureCinemaProfileConfigured();
+Check("cinema mode configures isolated profile", Directory.Exists(CinemaMode.GetCinemaProfileDirectory()));
+var cinemaLocalState = Path.Combine(CinemaMode.GetCinemaProfileDirectory(), "Local State");
+Check("cinema profile disables hardware acceleration", !CinemaMode.IsEdgeHardwareAccelerationEnabled(cinemaLocalState));
+var tempEdgeState = Path.Combine(Path.GetTempPath(), $"nyxlink-edge-state-{Guid.NewGuid():N}.json");
+try
+{
+    File.WriteAllText(tempEdgeState, "{\"other_key\":\"keep_me\",\"hardware_acceleration_mode\":{\"enabled\":true}}");
+    Check("edge hw accel reads true when enabled", CinemaMode.IsEdgeHardwareAccelerationEnabled(tempEdgeState));
+    CinemaMode.SetEdgeHardwareAcceleration(enabled: false, restartBrowser: false, localStatePath: tempEdgeState);
+    Check("edge hw accel toggles to false", !CinemaMode.IsEdgeHardwareAccelerationEnabled(tempEdgeState));
+    Check("edge hw accel toggle preserves unrelated settings", File.ReadAllText(tempEdgeState).Contains("keep_me"));
+    CinemaMode.SetEdgeHardwareAcceleration(enabled: true, restartBrowser: false, localStatePath: tempEdgeState);
+    Check("edge hw accel restores to true", CinemaMode.IsEdgeHardwareAccelerationEnabled(tempEdgeState));
+}
+finally { if (File.Exists(tempEdgeState)) File.Delete(tempEdgeState); }
 if (args.Contains("--integration"))
 {
     File.WriteAllText(HostConfig.FilePath("state.json"),JsonSerializer.Serialize(new { root = new { uniqueid = "test", named_devices = new[] { new { name = "test", uuid = "test-id", cert = client.ExportCertificatePem(), enabled = true } } } }));
@@ -93,6 +129,7 @@ if (args.Contains("--integration"))
     Check("companion rejects missing client certificate", rejected);
     using(var socket = new System.Net.Sockets.TcpClient()) { try { await socket.ConnectAsync(address,47990).WaitAsync(TimeSpan.FromSeconds(2)); } catch { } Check("Sunshine admin unavailable on LAN", !socket.Connected); }
     Check("authenticated cursor query works",(await secure.GetAsync("/v1/cursor")).IsSuccessStatusCode);
+    Check("authenticated cursor park works",(await secure.PostAsync("/v1/cursor/park", null)).IsSuccessStatusCode);
     host.Power.Update(true,true);Check("temporary sleep request created",host.Power.Active);host.Power.Update(false,false);Check("temporary sleep request released",!host.Power.Active);
     var after = Screen.AllScreens.Select(s => new { s.DeviceName,x=s.Bounds.X,y=s.Bounds.Y,w=s.Bounds.Width,h=s.Bounds.Height,s.Primary }).ToArray();
     Check("display topology unchanged", JsonSerializer.Serialize(before) == JsonSerializer.Serialize(after));

@@ -31,16 +31,35 @@ public class AndroidAudioRenderer implements AudioRenderer {
 
     public static synchronized void setPrivacyMuted(boolean muted) {
         privacyMuted = muted;
-        if (activeRenderer != null && activeRenderer.track != null && activeRenderer.context != null) {
+        if (activeRenderer != null && activeRenderer.context != null) {
+            updateVolume(activeRenderer.context);
+        }
+    }
+
+    public static synchronized void updateVolume(Context context) {
+        if (activeRenderer != null && activeRenderer.track != null && context != null) {
             try {
-                if (muted) {
+                if (privacyMuted) {
                     activeRenderer.track.setVolume(0f);
                 } else {
-                    android.content.SharedPreferences bedPrefs = activeRenderer.context.getSharedPreferences("bedmirror", Context.MODE_PRIVATE);
-                    float vol = bedPrefs.getBoolean("phoneAudio", true) ? bedPrefs.getFloat("phoneVolume", 1f) : 0f;
+                    android.content.SharedPreferences bedPrefs = context.getSharedPreferences("bedmirror", Context.MODE_PRIVATE);
+                    boolean phoneAudio = bedPrefs.getBoolean("phoneAudio", true);
+                    String routing = bedPrefs.getString("audioRoutingMode", "both");
+                    if ("pcOnly".equalsIgnoreCase(routing)) {
+                        phoneAudio = false;
+                    }
+                    float vol = phoneAudio ? bedPrefs.getFloat("phoneVolume", 1f) : 0f;
                     activeRenderer.track.setVolume(vol);
                 }
             } catch (Exception ignored) {}
+        }
+    }
+
+    public static synchronized void switchAudioOutputMode(Context context, boolean earpiece) {
+        if (activeRenderer != null) {
+            activeRenderer.applyRoutingForMode(earpiece);
+        } else if (!earpiece && context != null) {
+            restoreNormalAudioRouting(context);
         }
     }
 

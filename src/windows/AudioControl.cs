@@ -54,10 +54,71 @@ public static class AudioControl
         try { Marshal.ThrowExceptionForHR(endpoint.GetMute(out var mute)); var context = Guid.Empty; Marshal.ThrowExceptionForHR(endpoint.SetMute(!mute, ref context)); }
         finally { Marshal.ReleaseComObject(endpoint); }
     }
+    public static void SetMute(bool capture, bool mute)
+    {
+        var endpoint = Endpoint(capture);
+        try { var context = Guid.Empty; Marshal.ThrowExceptionForHR(endpoint.SetMute(mute, ref context)); }
+        finally { Marshal.ReleaseComObject(endpoint); }
+    }
+    public static string CurrentRoutingMode { get; private set; } = "both";
+    public static void SetRoutingMode(string mode)
+    {
+        switch (mode.ToLowerInvariant())
+        {
+            case "phoneonly":
+                SetMute(false, true);
+                CurrentRoutingMode = "phoneOnly";
+                break;
+            case "pconly":
+                SetMute(false, false);
+                CurrentRoutingMode = "pcOnly";
+                break;
+            case "both":
+            default:
+                SetMute(false, false);
+                CurrentRoutingMode = "both";
+                break;
+        }
+    }
+    public static string? GetDeviceFriendlyName(int flow, int role)
+    {
+        var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+        try
+        {
+            if (enumerator.GetDefaultAudioEndpoint(flow, role, out var device) != 0) return null;
+            try
+            {
+                if (device.OpenPropertyStore(0, out var properties) != 0) return null;
+                try
+                {
+                    var key = new PROPERTYKEY { id = new Guid("b3f8fa53-0004-438e-9003-51a46e139bfc"), pid = 2 };
+                    if (properties.GetValue(ref key, out var value) != 0) return null;
+                    try { return value.type == 31 ? Marshal.PtrToStringUni(value.pointer) : null; }
+                    finally { PropVariantClear(ref value); }
+                }
+                finally { Marshal.ReleaseComObject(properties); }
+            }
+            finally { Marshal.ReleaseComObject(device); }
+        }
+        finally { Marshal.ReleaseComObject(enumerator); }
+    }
+    public static object State()
+    {
+        bool? Mute(bool input) { try { var v = Endpoint(input); try { Marshal.ThrowExceptionForHR(v.GetMute(out var mute)); return mute; } finally { Marshal.ReleaseComObject(v); } } catch { return null; } }
+        return new {
+            routingMode = CurrentRoutingMode,
+            speakerMuted = Mute(false),
+            microphoneMuted = Mute(true),
+            playbackDevice = GetDeviceFriendlyName(0, 0) ?? "Default Speakers",
+            communicationsPlaybackDevice = GetDeviceFriendlyName(0, 2) ?? "Default Communications",
+            captureDevice = GetDeviceFriendlyName(1, 2) ?? "Default Microphone",
+            virtualCableAvailable = VirtualCableWriter.IsAvailable()
+        };
+    }
     public static object Status()
     {
         bool? Mute(bool input) { try { var v = Endpoint(input); try { Marshal.ThrowExceptionForHR(v.GetMute(out var mute)); return mute; } finally { Marshal.ReleaseComObject(v); } } catch { return null; } }
-        return new { speakerMuted = Mute(false), microphoneMuted = Mute(true), microphoneTarget = "Windows default communications capture endpoint" };
+        return new { routingMode = CurrentRoutingMode, speakerMuted = Mute(false), microphoneMuted = Mute(true), microphoneTarget = "Windows default communications capture endpoint" };
     }
     public static Dictionary<string,string?> DeviceSnapshot()
     {
@@ -125,5 +186,191 @@ public static class AudioControl
         [PreserveSig] int GetChannelVolumeLevelScalar(uint channel, out float level);
         [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, ref Guid context);
         [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
+    }
+
+    public sealed class VirtualCableWriter : IDisposable
+    {
+        public const uint WHDR_DONE = 1;
+        public const uint WHDR_PREPARED = 2;
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+        public struct WAVEOUTCAPS
+        {
+            public ushort wMid, wPid;
+            public uint vDriverVersion;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+            public string szPname;
+            public uint dwFormats;
+            public ushort wChannels, wReserved1;
+            public uint dwSupport;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        public struct WAVEFORMATEX
+        {
+            public ushort wFormatTag, nChannels;
+            public uint nSamplesPerSec, nAvgBytesPerSec;
+            public ushort nBlockAlign, wBitsPerSample, cbSize;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        public struct WAVEHDR
+        {
+            public IntPtr lpData;
+            public uint dwBufferLength, dwBytesRecorded;
+            public IntPtr dwUser;
+            public uint dwFlags, dwLoops;
+            public IntPtr lpNext, reserved;
+        }
+
+        [DllImport("winmm.dll", CharSet = CharSet.Auto)] static extern uint waveOutGetNumDevs();
+        [DllImport("winmm.dll", CharSet = CharSet.Auto)] static extern uint waveOutGetDevCaps(IntPtr uDeviceID, out WAVEOUTCAPS pwoc, uint cbwoc);
+        [DllImport("winmm.dll")] static extern uint waveOutOpen(out IntPtr phwo, uint uDeviceID, ref WAVEFORMATEX pwfx, IntPtr dwCallback, IntPtr dwInstance, uint fdwOpen);
+        [DllImport("winmm.dll")] static extern uint waveOutPrepareHeader(IntPtr hwo, ref WAVEHDR pwh, uint cbwh);
+        [DllImport("winmm.dll")] static extern uint waveOutWrite(IntPtr hwo, ref WAVEHDR pwh, uint cbwh);
+        [DllImport("winmm.dll")] static extern uint waveOutUnprepareHeader(IntPtr hwo, ref WAVEHDR pwh, uint cbwh);
+        [DllImport("winmm.dll")] static extern uint waveOutClose(IntPtr hwo);
+        [DllImport("winmm.dll")] static extern uint waveOutReset(IntPtr hwo);
+
+        public static bool IsAvailable()
+        {
+            try
+            {
+                uint count = waveOutGetNumDevs();
+                for (int i = 0; i < count; i++)
+                {
+                    var caps = new WAVEOUTCAPS();
+                    waveOutGetDevCaps((IntPtr)i, out caps, (uint)Marshal.SizeOf<WAVEOUTCAPS>());
+                    if (caps.szPname.Contains("CABLE Input", StringComparison.OrdinalIgnoreCase)) return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        static int FindCableDevice()
+        {
+            try
+            {
+                uint count = waveOutGetNumDevs();
+                for (int i = 0; i < count; i++)
+                {
+                    var caps = new WAVEOUTCAPS();
+                    waveOutGetDevCaps((IntPtr)i, out caps, (uint)Marshal.SizeOf<WAVEOUTCAPS>());
+                    if (caps.szPname.Contains("CABLE Input", StringComparison.OrdinalIgnoreCase)) return i;
+                }
+            }
+            catch { }
+            return -1;
+        }
+
+        readonly IntPtr handle;
+        readonly int bufferCount = 4;
+        readonly int bufferSize = 1920; // 20ms @ 48kHz mono 16-bit
+        readonly byte[][] buffers = Array.Empty<byte[]>();
+        readonly GCHandle[] pins = Array.Empty<GCHandle>();
+        readonly WAVEHDR[] headers = Array.Empty<WAVEHDR>();
+        int activeIndex = 0;
+        int activeFilled = 0;
+        bool disposed;
+
+        public VirtualCableWriter()
+        {
+            int devId = FindCableDevice();
+            if (devId < 0) return;
+
+            var wfx = new WAVEFORMATEX
+            {
+                wFormatTag = 1, // PCM
+                nChannels = 1,
+                nSamplesPerSec = 48000,
+                wBitsPerSample = 16,
+                nBlockAlign = 2,
+                nAvgBytesPerSec = 96000,
+                cbSize = 0
+            };
+
+            if (waveOutOpen(out handle, (uint)devId, ref wfx, IntPtr.Zero, IntPtr.Zero, 0) != 0)
+            {
+                handle = IntPtr.Zero;
+                return;
+            }
+
+            buffers = new byte[bufferCount][];
+            pins = new GCHandle[bufferCount];
+            headers = new WAVEHDR[bufferCount];
+
+            for (int i = 0; i < bufferCount; i++)
+            {
+                buffers[i] = new byte[bufferSize];
+                pins[i] = GCHandle.Alloc(buffers[i], GCHandleType.Pinned);
+                headers[i] = new WAVEHDR
+                {
+                    lpData = pins[i].AddrOfPinnedObject(),
+                    dwBufferLength = (uint)bufferSize,
+                    dwFlags = WHDR_DONE
+                };
+            }
+        }
+
+        public void Write(byte[] data, int offset, int count)
+        {
+            if (handle == IntPtr.Zero || disposed) return;
+            while (count > 0)
+            {
+                int needed = bufferSize - activeFilled;
+                int toCopy = Math.Min(needed, count);
+                Buffer.BlockCopy(data, offset, buffers[activeIndex], activeFilled, toCopy);
+                activeFilled += toCopy;
+                offset += toCopy;
+                count -= toCopy;
+
+                if (activeFilled >= bufferSize)
+                {
+                    FlushActiveBuffer();
+                }
+            }
+        }
+
+        void FlushActiveBuffer()
+        {
+            if (handle == IntPtr.Zero || activeFilled == 0) return;
+            int spins = 0;
+            while ((headers[activeIndex].dwFlags & WHDR_DONE) == 0 && spins < 50)
+            {
+                Thread.Sleep(1);
+                spins++;
+            }
+
+            if ((headers[activeIndex].dwFlags & WHDR_PREPARED) != 0)
+            {
+                waveOutUnprepareHeader(handle, ref headers[activeIndex], (uint)Marshal.SizeOf<WAVEHDR>());
+            }
+
+            headers[activeIndex].dwBufferLength = (uint)activeFilled;
+            waveOutPrepareHeader(handle, ref headers[activeIndex], (uint)Marshal.SizeOf<WAVEHDR>());
+            waveOutWrite(handle, ref headers[activeIndex], (uint)Marshal.SizeOf<WAVEHDR>());
+
+            activeIndex = (activeIndex + 1) % bufferCount;
+            activeFilled = 0;
+        }
+
+        public void Dispose()
+        {
+            if (disposed) return;
+            disposed = true;
+            if (handle != IntPtr.Zero)
+            {
+                if (activeFilled > 0) FlushActiveBuffer();
+                waveOutReset(handle);
+                for (int i = 0; i < bufferCount; i++)
+                {
+                    if ((headers[i].dwFlags & WHDR_PREPARED) != 0)
+                    {
+                        waveOutUnprepareHeader(handle, ref headers[i], (uint)Marshal.SizeOf<WAVEHDR>());
+                    }
+                    if (pins[i].IsAllocated) pins[i].Free();
+                }
+                waveOutClose(handle);
+            }
+        }
     }
 }

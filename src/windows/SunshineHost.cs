@@ -26,6 +26,8 @@ public sealed class SunshineHost : IDisposable
     public bool Ready => Running && relay != null;
     public bool Privacy { get; private set; }
     public bool AllowReconnect { get; private set; } = true;
+    public DateTimeOffset LastDrmWarningUtc { get; private set; } = DateTimeOffset.MinValue;
+    public bool DrmBlockingActive => DateTimeOffset.UtcNow - LastDrmWarningUtc < TimeSpan.FromSeconds(15);
     public event Action<string>? Message;
     public X509Certificate2 ServerCertificate { get; } = HostConfig.Certificate();
     public List<MonitorInfo> Monitors { get; private set; } = [];
@@ -65,8 +67,8 @@ public sealed class SunshineHost : IDisposable
         var start = new ProcessStartInfo(Path.Combine(HostConfig.Runtime, "sunshine.exe")) { WorkingDirectory = HostConfig.Runtime, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add(HostConfig.FilePath("sunshine.conf"));
         process = Process.Start(start) ?? throw new IOException("Could not start bundled Sunshine.");
-        process.OutputDataReceived += (_, e) => { if (e.Data != null) Message?.Invoke(e.Data); };
-        process.ErrorDataReceived += (_, e) => { if (e.Data != null) Message?.Invoke(e.Data); };
+        process.OutputDataReceived += (_, e) => { if (e.Data != null) { if (e.Data.Contains("blocking DRM-protected content", StringComparison.OrdinalIgnoreCase)) LastDrmWarningUtc = DateTimeOffset.UtcNow; Message?.Invoke(e.Data); } };
+        process.ErrorDataReceived += (_, e) => { if (e.Data != null) { if (e.Data.Contains("blocking DRM-protected content", StringComparison.OrdinalIgnoreCase)) LastDrmWarningUtc = DateTimeOffset.UtcNow; Message?.Invoke(e.Data); } };
         process.BeginOutputReadLine(); process.BeginErrorReadLine();
         admin?.Dispose();
         // The LAN relay excludes 47990. Sunshine administration never listens on a LAN interface.
@@ -274,7 +276,19 @@ public sealed class SunshineHost : IDisposable
         if (Running && admin != null) { try { await Post("/api/apps/close", new { }).WaitAsync(TimeSpan.FromSeconds(3)); await Task.Delay(150); } catch { } }
         relay?.Dispose(); relay = null;
         if (process != null) { try { if (!process.HasExited) { process.Kill(true); process.WaitForExit(4000); } } finally { process.Dispose(); process = null; } }
+        KillOrphanedSunshine();
         Power.Update(false, false);
+    }
+    public static void KillOrphanedSunshine()
+    {
+        try
+        {
+            foreach (var p in Process.GetProcessesByName("sunshine"))
+            {
+                try { if (!p.HasExited) p.Kill(true); } catch { }
+            }
+        }
+        catch { }
     }
     public bool Trusted(X509Certificate2? cert)
     {

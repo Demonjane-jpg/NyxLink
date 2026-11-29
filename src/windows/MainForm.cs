@@ -16,7 +16,7 @@ public sealed class MainForm : Form
     readonly TextBox log = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Width = 610, Height = 120 };
     readonly NotifyIcon tray;
     readonly System.Windows.Forms.Timer refresh = new() { Interval = 3000 };
-    bool busy, exiting, closing, shutdownComplete;
+    bool busy, closing, shutdownComplete;
     public MainForm()
     {
         using(var iconStream=typeof(MainForm).Assembly.GetManifestResourceStream("NyxLink.ico")) Icon=new Icon(iconStream!);
@@ -32,6 +32,18 @@ public sealed class MainForm : Form
         buttons.Controls.Add(Button("Start", StartServer));
         buttons.Controls.Add(Button("Stop / Disconnect", async () => { StopDiscovery(); await host.Stop(); await api.DisposeAsync(); status.Text = "Stopped. Press Start to allow connections."; }));
         buttons.Controls.Add(Button("Minimize to tray", () => { Hide(); return Task.CompletedTask; }));
+        buttons.Controls.Add(Button("Cinema Mode (Shows)", async () => {
+            status.Text = "Opening your Microsoft Edge (with black-screen fix)...";
+            await Task.Run(() => CinemaMode.Launch("bing"));
+            status.Text = "Opened Microsoft Edge with your profile & DRM black-screen fix active.";
+        }));
+        buttons.Controls.Add(Button("Fix Edge Black Screen", async () => {
+            var currentlyEnabled = CinemaMode.IsEdgeHardwareAccelerationEnabled();
+            var nextEnabled = !currentlyEnabled;
+            status.Text = nextEnabled ? "Re-enabling Edge graphics acceleration and restarting Edge..." : "Disabling Edge graphics acceleration (keeping tabs) so shows never go black...";
+            await Task.Run(() => CinemaMode.SetEdgeHardwareAcceleration(nextEnabled, restartBrowser: true));
+            status.Text = nextEnabled ? "Edge graphics acceleration restored." : "Edge DRM black-screen fix applied! Edge restarted with your tabs.";
+        }));
         buttons.Controls.Add(Button("Developer Dashboard", () => { new DeveloperDashboardForm().Show(); return Task.CompletedTask; }));
         root.Controls.Add(buttons); root.Controls.Add(status);
         root.Controls.Add(new Label { Text = "Monitors (display settings are never changed)", AutoSize = true }); root.Controls.Add(monitors);
@@ -49,7 +61,7 @@ public sealed class MainForm : Form
         tray = new NotifyIcon { Icon = Icon, Text = "NyxLink", Visible = true, ContextMenuStrip = new() };
         tray.ContextMenuStrip.Items.Add("Open NyxLink", null, (_, _) => { Show(); WindowState = FormWindowState.Normal; Activate(); });
         tray.ContextMenuStrip.Items.Add("Developer Dashboard", null, (_, _) => { new DeveloperDashboardForm().Show(); });
-        tray.ContextMenuStrip.Items.Add("Exit", null, (_, _) => { exiting = true; Close(); });
+        tray.ContextMenuStrip.Items.Add("Exit", null, (_, _) => { Close(); });
         tray.DoubleClick += (_, _) => { Show(); WindowState = FormWindowState.Normal; Activate(); };
         host.Message += line => { if (!IsDisposed && IsHandleCreated) BeginInvoke(() => { log.AppendText(line + Environment.NewLine); if (log.TextLength > 16000) log.Text = log.Text[^10000..]; }); };
         refresh.Tick += async (_, _) =>
@@ -77,11 +89,30 @@ public sealed class MainForm : Form
             finally { busy = false; }
         };
         FormClosing += async (_, e) => {
-            if (!exiting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); return; }
-            if(shutdownComplete)return;
-            e.Cancel=true;if(closing)return;closing=true;refresh.Stop();Enabled=false;status.Text="Stopping NyxLink…";
-            try { StopDiscovery(); await host.Stop();await api.DisposeAsync(); }
-            finally { host.Dispose();tray.Dispose();shutdownComplete=true;Close(); }
+            if (shutdownComplete) return;
+            e.Cancel = true;
+            if (closing) return;
+            closing = true;
+            refresh.Stop();
+            Enabled = false;
+            status.Text = "Stopping NyxLink…";
+            try
+            {
+                tray.Visible = false;
+                tray.Dispose();
+                StopDiscovery();
+                await host.Stop();
+                await api.DisposeAsync();
+            }
+            catch { }
+            finally
+            {
+                host.Dispose();
+                SunshineHost.KillOrphanedSunshine();
+                shutdownComplete = true;
+                Application.Exit();
+                Environment.Exit(0);
+            }
         };
         FormClosed += (_, _) => refresh.Dispose();
     }

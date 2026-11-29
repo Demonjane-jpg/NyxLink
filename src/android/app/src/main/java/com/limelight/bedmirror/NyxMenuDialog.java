@@ -1,5 +1,6 @@
 package com.limelight.bedmirror;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
@@ -1804,5 +1805,459 @@ public final class NyxMenuDialog {
         value.setTypeface(Typeface.DEFAULT_BOLD);
         card.addView(value);
         return card;
+    }
+
+    private static View createStatusBanner(Activity activity, String labelText, String statusText, boolean active) {
+        LinearLayout card = new LinearLayout(activity) {
+            private final Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final RectF r = new RectF();
+            @Override protected void onDraw(Canvas canvas) {
+                float pad = dp(activity, 1.2f);
+                float rad = dp(activity, 11f);
+                r.set(pad, pad, getWidth() - pad, getHeight() - pad);
+                bg.setStyle(Paint.Style.FILL);
+                bg.setColor(0xFF0B122B);
+                canvas.drawRoundRect(r, rad, rad, bg);
+                stroke.setStyle(Paint.Style.STROKE);
+                stroke.setStrokeWidth(dp(activity, 1.2f));
+                stroke.setShader(new LinearGradient(r.left, r.top, r.right, r.bottom,
+                        0x6600E5FF, 0x66A855F7, Shader.TileMode.CLAMP));
+                canvas.drawRoundRect(r, rad, rad, stroke);
+                super.onDraw(canvas);
+            }
+        };
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setPadding(dp(activity, 12), dp(activity, 9), dp(activity, 12), dp(activity, 9));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(dp(activity, 2), dp(activity, 3), dp(activity, 2), dp(activity, 4));
+        card.setLayoutParams(lp);
+
+        TextView label = new TextView(activity);
+        label.setText(labelText);
+        label.setTextColor(0xFF94A3B8);
+        label.setTextSize(13f);
+        card.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView value = new TextView(activity);
+        value.setText(statusText);
+        value.setTextColor(active ? 0xFF00E5FF : 0xFFE2E8F0);
+        value.setTextSize(13.5f);
+        value.setTypeface(Typeface.DEFAULT_BOLD);
+        card.addView(value);
+        return card;
+    }
+
+    public static Dialog showAudioControlsDialog(
+            Activity activity,
+            SharedPreferences prefs,
+            CompanionClient companion,
+            Runnable onAudioSettingsChanged
+    ) {
+        Dialog dialog = createBaseDialog(activity);
+        LinearLayout outer = createOuterCard(activity);
+        outer.addView(createHeader(activity, "Audio & Microphone", dialog));
+
+        DisplayMetrics dm = activity.getResources().getDisplayMetrics();
+        boolean landscape = dm.widthPixels > dm.heightPixels;
+        int maxScrollHeight = (int)(dm.heightPixels * (landscape ? 0.76f : 0.74f));
+
+        MaxHeightScrollView scroll = new MaxHeightScrollView(activity, maxScrollHeight);
+        LinearLayout list = new LinearLayout(activity);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(0, dp(activity, 2), 0, dp(activity, 6));
+
+        Runnable[] rebuild = new Runnable[1];
+        rebuild[0] = () -> {
+            list.removeAllViews();
+
+            // 1. Audio Playback Destination
+            list.addView(createSectionHeader(activity, "Audio Playback Destination"));
+            String currentRouting = prefs.getString("audioRoutingMode", "both");
+            String[] routingKeys = { "both", "phoneOnly", "pcOnly" };
+            String[] routingLabels = {
+                "Both PC Headset & Phone (Simultaneous)",
+                "Phone Only (Quiet PC Headset)",
+                "PC Headset Only (Mute Phone)"
+            };
+
+            for (int i = 0; i < routingLabels.length; i++) {
+                final String modeKey = routingKeys[i];
+                boolean isSelected = modeKey.equalsIgnoreCase(currentRouting);
+                list.addView(createMenuItemRow(activity, routingLabels[i], isSelected, true, () -> {
+                    prefs.edit()
+                            .putString("audioRoutingMode", modeKey)
+                            .putBoolean("phoneAudio", !"pcOnly".equalsIgnoreCase(modeKey))
+                            .apply();
+                    com.limelight.binding.audio.AndroidAudioRenderer.updateVolume(activity);
+                    if (companion != null) {
+                        new Thread(() -> {
+                            try {
+                                companion.post("audio/routing", new JSONObject().put("mode", modeKey));
+                            } catch (Exception ignored) {}
+                        }).start();
+                    }
+                    if (onAudioSettingsChanged != null) onAudioSettingsChanged.run();
+                    rebuild[0].run();
+                }));
+            }
+
+            // 2. Phone Output Mode (Loudspeaker vs Call Earpiece)
+            list.addView(createSectionHeader(activity, "Phone Output Mode"));
+            boolean earpieceSupported = com.limelight.binding.audio.AndroidAudioRenderer.hasEarpiece(activity);
+            boolean currentEarpiece = earpieceSupported && prefs.getBoolean("earpieceMode", false);
+
+            list.addView(createMenuItemRow(activity, "Speaker Mode — Phone Loudspeaker", !currentEarpiece, true, () -> {
+                prefs.edit().putBoolean("earpieceMode", false).putBoolean("phoneAudio", true).apply();
+                com.limelight.binding.audio.AndroidAudioRenderer.switchAudioOutputMode(activity, false);
+                Toast.makeText(activity, "Speaker Mode active", Toast.LENGTH_SHORT).show();
+                if (onAudioSettingsChanged != null) onAudioSettingsChanged.run();
+                rebuild[0].run();
+            }));
+
+            String earpieceLabel = earpieceSupported ? "Normal Mode — Call-Style Earpiece" : "Normal Mode (Earpiece unsupported on device)";
+            list.addView(createMenuItemRow(activity, earpieceLabel, currentEarpiece, earpieceSupported, () -> {
+                if (!earpieceSupported) {
+                    Toast.makeText(activity, "Earpiece playback is not supported on this device.", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                prefs.edit().putBoolean("earpieceMode", true).putBoolean("phoneAudio", true).apply();
+                com.limelight.binding.audio.AndroidAudioRenderer.switchAudioOutputMode(activity, true);
+                Toast.makeText(activity, "Earpiece Mode active", Toast.LENGTH_SHORT).show();
+                if (onAudioSettingsChanged != null) onAudioSettingsChanged.run();
+                rebuild[0].run();
+            }));
+
+            // 3. Phone Microphone (Stream to PC / Discord)
+            list.addView(createSectionHeader(activity, "Phone Microphone (Stream to PC)"));
+            boolean isStreaming = NyxMicManager.getInstance().isStreaming();
+            boolean hasPermission = NyxMicManager.hasPermission(activity);
+            String micStatus = isStreaming
+                    ? (NyxMicManager.getInstance().isMuted() ? "Muted" : "Active (Streaming to VB-Audio Cable)")
+                    : (hasPermission ? "Microphone stream inactive" : "Permission required");
+            list.addView(createStatusBanner(activity, "Microphone Status", micStatus, isStreaming));
+
+            String toggleText = isStreaming ? "Stop Microphone Stream" : "Start Phone Mic Stream";
+            list.addView(createMenuItemRow(activity, toggleText, isStreaming, true, () -> {
+                if (isStreaming) {
+                    NyxMicManager.getInstance().stopStreaming();
+                    Toast.makeText(activity, "Phone microphone stopped", Toast.LENGTH_SHORT).show();
+                    rebuild[0].run();
+                } else {
+                    if (!NyxMicManager.hasPermission(activity)) {
+                        if (Build.VERSION.SDK_INT >= 23) {
+                            activity.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 8812);
+                        }
+                        Toast.makeText(activity, "Please allow microphone access, then tap Start", Toast.LENGTH_LONG).show();
+                    } else if (companion == null) {
+                        Toast.makeText(activity, "PC companion connection unavailable", Toast.LENGTH_SHORT).show();
+                    } else {
+                        NyxMicManager.getInstance().startStreaming(activity, companion);
+                        Toast.makeText(activity, "Microphone streaming started", Toast.LENGTH_SHORT).show();
+                    }
+                    rebuild[0].run();
+                }
+            }));
+
+            if (isStreaming) {
+                boolean isMuted = NyxMicManager.getInstance().isMuted();
+                list.addView(createMenuItemRow(activity, isMuted ? "Unmute Microphone" : "Mute Microphone", isMuted, true, () -> {
+                    NyxMicManager.getInstance().setMuted(!isMuted);
+                    Toast.makeText(activity, isMuted ? "Microphone unmuted" : "Microphone muted", Toast.LENGTH_SHORT).show();
+                    rebuild[0].run();
+                }));
+            }
+
+            // 4. Discord Configuration Guide Card
+            list.addView(createSectionHeader(activity, "Discord Audio & Mic Setup"));
+            LinearLayout guide = new LinearLayout(activity) {
+                private final Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
+                private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+                private final RectF r = new RectF();
+                @Override protected void onDraw(Canvas canvas) {
+                    float pad = dp(activity, 1.2f);
+                    float rad = dp(activity, 11f);
+                    r.set(pad, pad, getWidth() - pad, getHeight() - pad);
+                    bg.setStyle(Paint.Style.FILL);
+                    bg.setColor(0xFF0F172A);
+                    canvas.drawRoundRect(r, rad, rad, bg);
+                    stroke.setStyle(Paint.Style.STROKE);
+                    stroke.setStrokeWidth(dp(activity, 1.2f));
+                    stroke.setShader(new LinearGradient(r.left, r.top, r.right, r.bottom,
+                            0x4400E5FF, 0x44A855F7, Shader.TileMode.CLAMP));
+                    canvas.drawRoundRect(r, rad, rad, stroke);
+                    super.onDraw(canvas);
+                }
+            };
+            guide.setOrientation(LinearLayout.VERTICAL);
+            guide.setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10));
+            LinearLayout.LayoutParams guideLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            guideLp.setMargins(dp(activity, 2), dp(activity, 4), dp(activity, 2), dp(activity, 6));
+            guide.setLayoutParams(guideLp);
+
+            TextView gTitle = new TextView(activity);
+            gTitle.setText("Discord Settings → Voice & Video:");
+            gTitle.setTextColor(0xFF38BDF8);
+            gTitle.setTextSize(13f);
+            gTitle.setTypeface(Typeface.DEFAULT_BOLD);
+            guide.addView(gTitle);
+
+            TextView gIn = new TextView(activity);
+            gIn.setText("• Input Device: CABLE Output (VB-Audio Virtual Cable)\n  (Receives your phone's microphone)");
+            gIn.setTextColor(0xFFE2E8F0);
+            gIn.setTextSize(12f);
+            gIn.setPadding(0, dp(activity, 4), 0, dp(activity, 4));
+            guide.addView(gIn);
+
+            TextView gOut = new TextView(activity);
+            gOut.setText("• Output Device: Default or JBL Quantum610 Game\n  (Mixes Discord voice into your phone audio)");
+            gOut.setTextColor(0xFFE2E8F0);
+            gOut.setTextSize(12f);
+            gOut.setPadding(0, 0, 0, dp(activity, 2));
+            guide.addView(gOut);
+
+            list.addView(guide);
+        };
+
+        NyxMicManager.getInstance().setStatusListener((st, active) -> activity.runOnUiThread(() -> {
+            if (dialog.isShowing()) rebuild[0].run();
+        }));
+        dialog.setOnDismissListener(d -> NyxMicManager.getInstance().setStatusListener(null));
+
+        rebuild[0].run();
+        scroll.addView(list);
+        outer.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        dialog.setContentView(outer);
+        configureDialogWindow(activity, dialog, maxScrollHeight);
+        dialog.show();
+        return dialog;
+    }
+
+    public static Dialog showCinemaModeDialog(Activity activity, CompanionClient companion) {
+        return showCinemaModeDialog(activity, companion, null, null, null, null, null);
+    }
+
+    public static Dialog showCinemaModeDialog(Activity activity, CompanionClient companion,
+                                              Runnable onHideControls,
+                                              Runnable onPlayPause,
+                                              Runnable onRewind,
+                                              Runnable onForward,
+                                              Runnable onFullscreen) {
+        Dialog dialog = createBaseDialog(activity);
+        LinearLayout outer = createOuterCard(activity);
+        outer.addView(createHeader(activity, "Cinema Mode (Shows)", dialog));
+
+        DisplayMetrics dm = activity.getResources().getDisplayMetrics();
+        boolean landscape = dm.widthPixels > dm.heightPixels;
+        int maxScrollHeight = (int)(dm.heightPixels * (landscape ? 0.76f : 0.74f));
+
+        MaxHeightScrollView scroll = new MaxHeightScrollView(activity, maxScrollHeight);
+        LinearLayout list = new LinearLayout(activity);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(0, dp(activity, 2), 0, dp(activity, 6));
+
+        LinearLayout edgeFixContainer = new LinearLayout(activity);
+        edgeFixContainer.setOrientation(LinearLayout.VERTICAL);
+        list.addView(edgeFixContainer);
+
+        final boolean[] edgeState = { true, false, true }; // [hwAccelEnabled, drmBlockingActive, loading]
+        final Runnable[] renderEdgeFix = new Runnable[1];
+        renderEdgeFix[0] = () -> {
+            edgeFixContainer.removeAllViews();
+            edgeFixContainer.addView(createSectionHeader(activity, "Fix Black Screen in Microsoft Edge"));
+
+            boolean hwEnabled = edgeState[0];
+            boolean drmBlocked = edgeState[1];
+            boolean loading = edgeState[2];
+
+            String statusText = loading
+                    ? "Checking..."
+                    : (hwEnabled ? (drmBlocked ? "BLOCKING VIDEO" : "ON (May Black Screen)") : "FIXED (No Black Screen)");
+            edgeFixContainer.addView(createStatusBanner(activity, "Edge DRM Status", statusText, !loading && !hwEnabled));
+
+            if (hwEnabled || loading) {
+                edgeFixContainer.addView(createMenuItemRow(activity, "Fix Edge Black Screen Now (Restarts Edge & Keeps Tabs)", false, true, () -> {
+                    if (companion == null) {
+                        Toast.makeText(activity, "PC connection not available", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    Toast.makeText(activity, "Fixing Edge & restoring your tabs...", Toast.LENGTH_SHORT).show();
+                    new Thread(() -> {
+                        try {
+                            companion.post("cinema/edge-hw-accel", new JSONObject().put("enabled", false).put("restart", true));
+                            edgeState[0] = false;
+                            edgeState[1] = false;
+                            edgeState[2] = false;
+                            activity.runOnUiThread(() -> {
+                                if (dialog.isShowing()) renderEdgeFix[0].run();
+                                Toast.makeText(activity, "Edge restarted with tabs — black screens fixed!", Toast.LENGTH_LONG).show();
+                            });
+                        } catch (Exception e) {
+                            activity.runOnUiThread(() -> Toast.makeText(activity, "Could not update Edge: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+                        }
+                    }).start();
+                }));
+            } else {
+                edgeFixContainer.addView(createMenuItemRow(activity, "Restore Edge Graphics Acceleration (Optional)", false, true, () -> {
+                    if (companion == null) return;
+                    Toast.makeText(activity, "Restoring Edge graphics acceleration...", Toast.LENGTH_SHORT).show();
+                    new Thread(() -> {
+                        try {
+                            companion.post("cinema/edge-hw-accel", new JSONObject().put("enabled", true).put("restart", true));
+                            edgeState[0] = true;
+                            edgeState[2] = false;
+                            activity.runOnUiThread(() -> {
+                                if (dialog.isShowing()) renderEdgeFix[0].run();
+                                Toast.makeText(activity, "Edge graphics acceleration restored.", Toast.LENGTH_SHORT).show();
+                            });
+                        } catch (Exception ignored) { }
+                    }).start();
+                }));
+            }
+        };
+        renderEdgeFix[0].run();
+
+        if (companion != null) {
+            new Thread(() -> {
+                try {
+                    JSONObject st = companion.get("cinema/status");
+                    edgeState[0] = st.optBoolean("edgeHwAccelEnabled", true);
+                    edgeState[1] = st.optBoolean("drmBlockingActive", false);
+                    edgeState[2] = false;
+                    activity.runOnUiThread(() -> {
+                        if (dialog.isShowing()) renderEdgeFix[0].run();
+                    });
+                } catch (Exception ignored) {
+                    edgeState[2] = false;
+                    activity.runOnUiThread(() -> {
+                        if (dialog.isShowing()) renderEdgeFix[0].run();
+                    });
+                }
+            }).start();
+        }
+
+        list.addView(createSectionHeader(activity, "Watch Shows in Bed (No Black Screen)"));
+
+        String[] services = {
+            "Netflix",
+            "Disney+",
+            "Crunchyroll",
+            "Bing / Web Video",
+            "YouTube",
+            "Prime Video",
+            "Hulu"
+        };
+        String[] serviceKeys = {
+            "netflix",
+            "disney",
+            "crunchyroll",
+            "bing",
+            "youtube",
+            "prime",
+            "hulu"
+        };
+
+        for (int i = 0; i < services.length; i++) {
+            final String serviceName = services[i];
+            final String serviceKey = serviceKeys[i];
+            list.addView(createMenuItemRow(activity, "Open " + serviceName + " on PC", false, true, () -> {
+                if (companion != null) {
+                    new Thread(() -> {
+                        try {
+                            companion.post("cinema/launch", new JSONObject().put("service", serviceKey));
+                        } catch (Exception ignored) {}
+                    }).start();
+                    Toast.makeText(activity, "Launching " + serviceName + " in Cinema Mode on PC...", Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(activity, "PC connection not available", Toast.LENGTH_SHORT).show();
+                }
+                dialog.dismiss();
+            }));
+        }
+
+        if (onHideControls != null || onPlayPause != null) {
+            list.addView(createSectionHeader(activity, "Playback & Display Controls"));
+
+            if (onHideControls != null) {
+                list.addView(createMenuItemRow(activity, "Hide Player Controls (Hide Progress Bar)", false, true, () -> {
+                    onHideControls.run();
+                    Toast.makeText(activity, "Player controls hidden", Toast.LENGTH_SHORT).show();
+                    dialog.dismiss();
+                }));
+            }
+            if (onPlayPause != null) {
+                list.addView(createMenuItemRow(activity, "Play / Pause (Space)", false, true, () -> {
+                    onPlayPause.run();
+                }));
+            }
+            if (onRewind != null) {
+                list.addView(createMenuItemRow(activity, "Rewind 10s (Left Arrow)", false, true, () -> {
+                    onRewind.run();
+                }));
+            }
+            if (onForward != null) {
+                list.addView(createMenuItemRow(activity, "Forward 10s (Right Arrow)", false, true, () -> {
+                    onForward.run();
+                }));
+            }
+            if (onFullscreen != null) {
+                list.addView(createMenuItemRow(activity, "Toggle Fullscreen (F11)", false, true, () -> {
+                    onFullscreen.run();
+                }));
+            }
+        }
+
+        list.addView(createSectionHeader(activity, "Watching in Regular Tabs?"));
+        LinearLayout guideCard = new LinearLayout(activity) {
+            private final Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final RectF r = new RectF();
+            @Override protected void onDraw(Canvas canvas) {
+                float pad = dp(activity, 1.2f);
+                float rad = dp(activity, 11f);
+                r.set(pad, pad, getWidth() - pad, getHeight() - pad);
+                bg.setStyle(Paint.Style.FILL);
+                bg.setColor(0xFF0F172A);
+                canvas.drawRoundRect(r, rad, rad, bg);
+                stroke.setStyle(Paint.Style.STROKE);
+                stroke.setStrokeWidth(dp(activity, 1.2f));
+                stroke.setShader(new LinearGradient(r.left, r.top, r.right, r.bottom,
+                        0x4400E5FF, 0x44A855F7, Shader.TileMode.CLAMP));
+                canvas.drawRoundRect(r, rad, rad, stroke);
+                super.onDraw(canvas);
+            }
+        };
+        guideCard.setOrientation(LinearLayout.VERTICAL);
+        guideCard.setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10));
+        LinearLayout.LayoutParams guideLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        guideLp.setMargins(dp(activity, 2), dp(activity, 4), dp(activity, 2), dp(activity, 6));
+        guideCard.setLayoutParams(guideLp);
+
+        TextView gTitle = new TextView(activity);
+        gTitle.setText("To fix black screen in your main browser:");
+        gTitle.setTextColor(0xFF38BDF8);
+        gTitle.setTextSize(13f);
+        gTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        guideCard.addView(gTitle);
+
+        TextView gBody = new TextView(activity);
+        gBody.setText("• In Edge: Settings → System and performance → turn OFF 'Use graphics acceleration when available' → Restart.\n• In Chrome: Settings → System → turn OFF 'Use graphics acceleration' → Relaunch.\n\nThis disables Windows DRM black overlays so videos stream to your phone!");
+        gBody.setTextColor(0xFFE2E8F0);
+        gBody.setTextSize(12f);
+        gBody.setPadding(0, dp(activity, 4), 0, dp(activity, 2));
+        guideCard.addView(gBody);
+
+        list.addView(guideCard);
+
+        scroll.addView(list);
+        outer.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        dialog.setContentView(outer);
+        configureDialogWindow(activity, dialog, maxScrollHeight);
+        dialog.show();
+        return dialog;
     }
 }
