@@ -42,8 +42,21 @@ public static class CinemaMode
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\Edge\User Data\Local State");
     }
 
+    private static string EdgeSmoothFixMarkerPath() => HostConfig.FilePath("edge-smooth-drm-fix.txt");
+
     public static bool IsEdgeHardwareAccelerationEnabled(string? localStatePath = null)
     {
+        if (localStatePath == null)
+        {
+            try
+            {
+                if (File.Exists(EdgeSmoothFixMarkerPath()) && File.ReadAllText(EdgeSmoothFixMarkerPath()).Trim() == "active")
+                {
+                    return false;
+                }
+            }
+            catch { }
+        }
         var path = localStatePath ?? GetEdgeLocalStatePath();
         if (!File.Exists(path)) return true;
         try
@@ -132,10 +145,19 @@ public static class CinemaMode
             catch { }
         }
 
-        SetHardwareAccelerationInLocalState(path, enabled);
-
         if (restartBrowser)
         {
+            // Keep GPU hardware acceleration ON in Local State so 4K60 YouTube never lags on CPU,
+            // and use ANGLE OpenGL + disable protected DirectComposition video overlays on launch so
+            // Netflix/Disney+/Hulu/Discord never go black.
+            SetHardwareAccelerationInLocalState(path, enabled: true);
+            try
+            {
+                Directory.CreateDirectory(HostConfig.Data);
+                File.WriteAllText(EdgeSmoothFixMarkerPath(), enabled ? "off" : "active");
+            }
+            catch { }
+
             var edgeExe = FindEdgeExecutable();
             if (edgeExe != null)
             {
@@ -144,6 +166,12 @@ public static class CinemaMode
                     FileName = edgeExe,
                     UseShellExecute = false
                 };
+                if (!enabled)
+                {
+                    startInfo.ArgumentList.Add("--use-angle=gl");
+                    startInfo.ArgumentList.Add("--disable-direct-composition-video-overlays");
+                    startInfo.ArgumentList.Add("--disable-features=HardwareSecureDecryption,HardwareSecureDecryptionExperiment");
+                }
                 startInfo.ArgumentList.Add("--restore-last-session");
                 if (!string.IsNullOrWhiteSpace(openUrl))
                 {
@@ -152,6 +180,10 @@ public static class CinemaMode
                 Process.Start(startInfo);
                 restarted = true;
             }
+        }
+        else
+        {
+            SetHardwareAccelerationInLocalState(path, enabled);
         }
 
         return new
@@ -448,7 +480,8 @@ public static class CinemaMode
         }
         else
         {
-            SetHardwareAccelerationInLocalState(target.LocalStatePath, enabled);
+            // Keep GPU acceleration ON so YouTube stays smooth, and apply OpenGL ANGLE + disable protected overlays on restart
+            SetHardwareAccelerationInLocalState(target.LocalStatePath, restartBrowser ? true : enabled);
         }
 
         var restarted = false;
@@ -458,7 +491,16 @@ public static class CinemaMode
             if (exe != null)
             {
                 var startInfo = new ProcessStartInfo { FileName = exe, UseShellExecute = false };
-                if (!target.IsFirefox) startInfo.ArgumentList.Add("--restore-last-session");
+                if (!target.IsFirefox)
+                {
+                    if (!enabled)
+                    {
+                        startInfo.ArgumentList.Add("--use-angle=gl");
+                        startInfo.ArgumentList.Add("--disable-direct-composition-video-overlays");
+                        startInfo.ArgumentList.Add("--disable-features=HardwareSecureDecryption,HardwareSecureDecryptionExperiment");
+                    }
+                    startInfo.ArgumentList.Add("--restore-last-session");
+                }
                 Process.Start(startInfo);
                 restarted = true;
             }

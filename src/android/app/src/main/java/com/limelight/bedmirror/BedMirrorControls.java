@@ -73,25 +73,20 @@ public final class BedMirrorControls {
         if (!canControl() || (editor != null && editor.isShown())) return;
         try {
             if (conn != null) {
-                // Moonlight coordinates are normalized 0..30000.
-                // Park cursor at right edge at middle vertical height (30000, 15000),
-                // away from video player control bars at bottom and top.
-                conn.sendMousePosition((short) 30000, (short) 15000, (short) 30000, (short) 30000);
+                // Move cursor once to a neutral spot inside the video (center, slightly above middle),
+                // clear of top/bottom player bars and without leaving the window (WM_MOUSELEAVE on Disney+/Hulu
+                // leaves the TV-MA badge and dim scrim stuck). The player's native idle timer then hides
+                // controls, TV-MA badge, dim scrim, and cursor cleanly.
+                conn.sendMousePosition((short) 15000, (short) 13500, (short) 30000, (short) 30000);
             }
         } catch (Exception ignored) { }
-        if (api != null) {
-            network.execute(() -> {
-                try {
-                    api.post("cursor/park", new JSONObject());
-                } catch (Exception ignored) { }
-            });
-        }
     }
 
     private void scheduleCursorPark() {
         if (destroyed || !prefs.getBoolean("autoHideControls", true)) return;
         ui.removeCallbacks(parkCursorRunnable);
-        ui.postDelayed(parkCursorRunnable, 2000);
+        // Step off control bars shortly after touch ends so we don't reset the player's idle fade timer.
+        ui.postDelayed(parkCursorRunnable, 400);
     }
 
     private void cancelCursorPark() {

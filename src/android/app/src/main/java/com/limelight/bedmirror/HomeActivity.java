@@ -118,6 +118,15 @@ public final class HomeActivity extends Activity {
         status.setGravity(Gravity.CENTER);
         status.setPadding(dp(12), dp(26), dp(12), dp(14));
         root.addView(status);
+
+        UpdateChecker.checkForUpdate(this, info -> NyxMenuDialog.showConfirmation(
+                this,
+                "Update Available (" + info.version + ")",
+                "A newer version of NyxLink is ready! Tap Download Update to get the latest APK.",
+                "Download Update",
+                "Later",
+                () -> UpdateChecker.downloadUpdate(this, info)
+        ));
         Button help = NyxLinkTutorial.createHomeHelpButton(this, prefs);
         LinearLayout.LayoutParams helpParams = new LinearLayout.LayoutParams(-2, -2);
         helpParams.gravity = Gravity.CENTER_HORIZONTAL;

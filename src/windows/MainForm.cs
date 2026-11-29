@@ -58,6 +58,7 @@ public sealed class MainForm : Form
             await Task.Run(() => CinemaMode.SetAllOtherBrowsersHardwareAcceleration(nextEnabled, restartRunningOnly: true));
             status.Text = (nextEnabled ? "Graphics acceleration restored for: " : "Black-screen fix applied for: ") + names + "!";
         }));
+        buttons.Controls.Add(Button("Check for Updates", () => CheckForUpdatesAsync(silent: false)));
         buttons.Controls.Add(Button("Developer Dashboard", () => { new DeveloperDashboardForm().Show(); return Task.CompletedTask; }));
         root.Controls.Add(buttons); root.Controls.Add(status);
         root.Controls.Add(new Label { Text = "Monitors (display settings are never changed)", AutoSize = true }); root.Controls.Add(monitors);
@@ -97,6 +98,7 @@ public sealed class MainForm : Form
         Shown += async (_, _) =>
         {
             if (Environment.GetCommandLineArgs().Contains("--tray")) Hide();
+            _ = CheckForUpdatesAsync(silent: true);
             busy = true;
             try { await StartServer(); }
             catch (Exception e) { status.Text = e.Message; }
@@ -222,6 +224,42 @@ public sealed class MainForm : Form
         foreach (var entry in list) { var item = new ClientItem(entry!["uuid"]!.ToString(), entry["name"]!.ToString()); var idx = clients.Items.Add(item); if (item.Id == selected) clients.SelectedIndex = idx; }
         status.Text = (host.ConnectedDevice.Length > 0 ? "Streaming · " + host.ConnectedDevice : "Ready")
             + " · " + Environment.MachineName + " · paired devices: " + clients.Items.Count;
+    }
+    private async Task CheckForUpdatesAsync(bool silent)
+    {
+        try
+        {
+            if (!silent) status.Text = $"Checking for updates (current: v{UpdateChecker.CurrentVersion})...";
+            var update = await UpdateChecker.CheckForUpdateAsync();
+            if (update == null)
+            {
+                if (!silent) status.Text = $"NyxLink v{UpdateChecker.CurrentVersion} is up to date.";
+                return;
+            }
+            if (IsDisposed || !IsHandleCreated) return;
+            var answer = MessageBox.Show(
+                this,
+                $"A new version of NyxLink ({update.Version}) is available!\n\nYou are currently running v{UpdateChecker.CurrentVersion}.\n\nClick Yes to download the update now.",
+                "NyxLink Update Available",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Information);
+            if (answer == DialogResult.Yes)
+            {
+                status.Text = $"Downloading NyxLink {update.Version}...";
+                var progress = new Progress<int>(pct =>
+                {
+                    if (!IsDisposed && IsHandleCreated) status.Text = $"Downloading NyxLink {update.Version}... {pct}%";
+                });
+                var path = await UpdateChecker.DownloadUpdateAsync(update, progress);
+                status.Text = path != null
+                    ? $"Downloaded {Path.GetFileName(path)} to Downloads! Extract and run to finish updating."
+                    : "Opened NyxLink release page in browser.";
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!silent) status.Text = "Update check failed: " + ex.Message;
+        }
     }
     sealed record MonitorItem(MonitorInfo Monitor) { public override string ToString() => $"{Monitor.Display} · {Monitor.Name} · {Monitor.Width} × {Monitor.Height}"; }
     sealed record ClientItem(string Id, string Name) { public override string ToString() => Name; }

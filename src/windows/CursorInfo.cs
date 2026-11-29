@@ -19,21 +19,14 @@ public static class CursorInfo
     public static object Park(SunshineHost host)
     {
         var monitor = host.Monitors.FirstOrDefault(m => m.Id == host.Selected);
-        var other = host.Monitors.FirstOrDefault(m => m.Id != host.Selected);
-        if (other != null)
-        {
-            int targetX = other.X + other.Width / 2;
-            int targetY = other.Y + other.Height / 2;
-            SetCursorPos(targetX, targetY);
-            return new { parked = true, mode = "secondary", x = targetX, y = targetY };
-        }
-
         if (monitor != null)
         {
-            int targetX = monitor.X + monitor.Width - 1;
-            int targetY = monitor.Y + monitor.Height / 2;
+            // Move cursor to a neutral spot inside the active monitor (center-middle, clear of top/bottom player bars).
+            // Staying inside the player window avoids WM_MOUSELEAVE, which on Disney+/Hulu leaves the TV-MA badge and dim scrim stuck.
+            int targetX = monitor.X + monitor.Width / 2;
+            int targetY = monitor.Y + (int)(monitor.Height * 0.45);
             SetCursorPos(targetX, targetY);
-            return new { parked = true, mode = "edge", x = targetX, y = targetY };
+            return new { parked = true, mode = "neutral", x = targetX, y = targetY };
         }
 
         return new { parked = false };
