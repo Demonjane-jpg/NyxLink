@@ -10,6 +10,15 @@ Download the Windows package and Android APK from the [NyxLink releases page](ht
 2. Open **NyxLink-Windows.exe**. If Windows Firewall asks, allow access on your private network. The companion normally runs as your Windows user.
 3. On your Android phone, download and open **NyxLink-Android.apk**. If Android asks, allow installation from the app you used to download it, then return to the APK and install it. The APK supports ARM64 devices running Android 8 or later.
 
+## Fix black screen for Discord & shows (no phone required)
+
+You do **not** need to connect or pair an Android phone to use NyxLink's Edge black-screen fix (for example, if you only want to fix black screens when **screen sharing Netflix, Hulu, Disney+, or Crunchyroll on Discord**).
+
+1. Open **NyxLink-Windows.exe** on your PC (no phone connection or pairing required).
+2. Click **Fix Edge Black Screen**.
+3. NyxLink turns off Microsoft Edge's hardware graphics acceleration (`edge://settings/system`) and restarts your regular Edge browser with your existing tabs, theme, and logins intact.
+4. You can close NyxLink afterward — the fix stays active for Discord screen sharing (share the **Microsoft Edge application window** in Discord so audio is included). Click **Fix Edge Black Screen** again anytime to re-enable graphics acceleration.
+
 ## Pair and connect
 
 1. Connect the PC and phone to the same local network, and open NyxLink on both devices.
