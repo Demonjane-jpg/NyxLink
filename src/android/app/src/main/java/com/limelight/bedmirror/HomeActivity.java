@@ -323,6 +323,35 @@ public final class HomeActivity extends Activity {
             device.addView(connect);
             card.addView(device);
             if (paired != null) {
+                String savedMac = "";
+                try {
+                    String rawSaved = pairings.getString(pc.fingerprint(), null);
+                    if (rawSaved != null) savedMac = new JSONObject(rawSaved).optString("macAddress", "").trim();
+                } catch (Exception ignored) { }
+                if (!savedMac.isEmpty()) {
+                    final String macToWake = savedMac;
+                    View wolDivider = new View(this);
+                    wolDivider.setBackgroundColor(0x806EB3D6);
+                    card.addView(wolDivider, new LinearLayout.LayoutParams(-1, dp(1)));
+                    Button wake = button("⚡   Wake PC (Wake-on-LAN) · " + pc.name() + "   ›", () -> {
+                        status.setText("Sending Wake-on-LAN packet to " + pc.name() + "…");
+                        new Thread(() -> {
+                            try {
+                                WakeOnLan.send(macToWake, pc.address());
+                                runOnUiThread(() -> {
+                                    status.setText("Wake-on-LAN sent to " + pc.name() + ". Wait a few seconds and tap Refresh.");
+                                    android.widget.Toast.makeText(this, "Wake packet sent to " + pc.name(), android.widget.Toast.LENGTH_SHORT).show();
+                                });
+                            } catch (Exception e) {
+                                runOnUiThread(() -> android.widget.Toast.makeText(this, "Wake-on-LAN failed: " + e.getMessage(), android.widget.Toast.LENGTH_SHORT).show());
+                            }
+                        }).start();
+                    });
+                    wake.setAllCaps(false);
+                    wake.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+                    wake.setBackgroundColor(Color.TRANSPARENT);
+                    card.addView(wake, new LinearLayout.LayoutParams(-1, -2));
+                }
                 View divider = new View(this);
                 divider.setBackgroundColor(0x806EB3D6);
                 card.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));

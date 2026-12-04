@@ -31,12 +31,13 @@ public static class AudioControl
             default: throw new ArgumentException("Unknown media command.");
         }
     }
-    static IAudioEndpointVolume Endpoint(bool capture)
+    static IAudioEndpointVolume Endpoint(bool capture, int? roleOverride = null)
     {
         var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
         try
         {
-            Marshal.ThrowExceptionForHR(enumerator.GetDefaultAudioEndpoint(capture ? 1 : 0, capture ? 2 : 0, out var device));
+            int role = roleOverride ?? (capture ? 2 : 0);
+            Marshal.ThrowExceptionForHR(enumerator.GetDefaultAudioEndpoint(capture ? 1 : 0, role, out var device));
             try
             {
                 var iid = typeof(IAudioEndpointVolume).GUID;
@@ -48,34 +49,49 @@ public static class AudioControl
         finally { Marshal.ReleaseComObject(enumerator); }
     }
     public static bool HasPlaybackDevice() { try { var endpoint = Endpoint(false); Marshal.ReleaseComObject(endpoint); return true; } catch { return false; } }
+    public static bool HasSeparateCommunicationsEndpoint()
+    {
+        var snap = DeviceSnapshot();
+        snap.TryGetValue("0/0", out var consoleId);
+        snap.TryGetValue("0/2", out var commId);
+        return !string.IsNullOrEmpty(consoleId) && !string.IsNullOrEmpty(commId) && !string.Equals(consoleId, commId, StringComparison.OrdinalIgnoreCase);
+    }
     public static void ToggleMute(bool capture)
     {
         var endpoint = Endpoint(capture);
         try { Marshal.ThrowExceptionForHR(endpoint.GetMute(out var mute)); var context = Guid.Empty; Marshal.ThrowExceptionForHR(endpoint.SetMute(!mute, ref context)); }
         finally { Marshal.ReleaseComObject(endpoint); }
     }
-    public static void SetMute(bool capture, bool mute)
+    public static void SetMute(bool capture, bool mute, int? roleOverride = null)
     {
-        var endpoint = Endpoint(capture);
+        var endpoint = Endpoint(capture, roleOverride);
         try { var context = Guid.Empty; Marshal.ThrowExceptionForHR(endpoint.SetMute(mute, ref context)); }
         finally { Marshal.ReleaseComObject(endpoint); }
     }
     public static string CurrentRoutingMode { get; private set; } = "both";
     public static void SetRoutingMode(string mode)
     {
+        void MuteAllPlayback(bool mute)
+        {
+            SetMute(false, mute, roleOverride: 0);
+            if (HasSeparateCommunicationsEndpoint())
+            {
+                try { SetMute(false, mute, roleOverride: 2); } catch (Exception ex) { Diagnostics.Log("Comm endpoint mute: " + ex.Message); }
+            }
+        }
         switch (mode.ToLowerInvariant())
         {
             case "phoneonly":
-                SetMute(false, true);
+                MuteAllPlayback(true);
                 CurrentRoutingMode = "phoneOnly";
                 break;
             case "pconly":
-                SetMute(false, false);
+                MuteAllPlayback(false);
                 CurrentRoutingMode = "pcOnly";
                 break;
             case "both":
             default:
-                SetMute(false, false);
+                MuteAllPlayback(false);
                 CurrentRoutingMode = "both";
                 break;
         }
@@ -111,6 +127,7 @@ public static class AudioControl
             microphoneMuted = Mute(true),
             playbackDevice = GetDeviceFriendlyName(0, 0) ?? "Default Speakers",
             communicationsPlaybackDevice = GetDeviceFriendlyName(0, 2) ?? "Default Communications",
+            separateChatEndpoint = HasSeparateCommunicationsEndpoint(),
             captureDevice = GetDeviceFriendlyName(1, 2) ?? "Default Microphone",
             virtualCableAvailable = VirtualCableWriter.IsAvailable()
         };

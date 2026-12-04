@@ -4,6 +4,12 @@ namespace BedMirror;
 
 static class Diagnostics
 {
+    public static event Action<string>? Logged;
+    public static void Log(string message)
+    {
+        try { Logged?.Invoke("[NyxLink] " + message); } catch { }
+    }
+
     public static void Run()
     {
         Directory.CreateDirectory("artifacts");

@@ -136,4 +136,70 @@ public static class UpdateChecker
 
         return targetPath;
     }
+
+    public static async Task<bool> DownloadAndApplyInPlaceAsync(UpdateInfo info, IProgress<int>? progress = null, CancellationToken cancellationToken = default)
+    {
+        if (!info.DownloadUrl.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+        {
+            Process.Start(new ProcessStartInfo(info.ReleaseUrl) { UseShellExecute = true });
+            return false;
+        }
+
+        var installDir = AppContext.BaseDirectory.TrimEnd('\\', '/');
+        var exePath = Environment.ProcessPath ?? Path.Combine(installDir, "NyxLink-Windows.exe");
+        var zipPath = Path.Combine(Path.GetTempPath(), $"NyxLink-Update-{Guid.NewGuid():N}.zip");
+
+        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("NyxLink-Windows/" + CurrentVersion);
+        using var response = await http.GetAsync(info.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        response.EnsureSuccessStatusCode();
+
+        var totalBytes = response.Content.Headers.ContentLength ?? -1L;
+        await using (var remote = await response.Content.ReadAsStreamAsync(cancellationToken))
+        await using (var local = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+        {
+            var buffer = new byte[81920];
+            long downloaded = 0;
+            int read;
+            int lastPercent = -1;
+            while ((read = await remote.ReadAsync(buffer, cancellationToken)) > 0)
+            {
+                await local.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+                downloaded += read;
+                if (totalBytes > 0)
+                {
+                    var pct = (int)(downloaded * 100 / totalBytes);
+                    if (pct != lastPercent)
+                    {
+                        lastPercent = pct;
+                        progress?.Report(pct);
+                    }
+                }
+            }
+        }
+
+        var psScriptPath = Path.Combine(Path.GetTempPath(), $"nyxlink-apply-{Guid.NewGuid():N}.ps1");
+        var script = $$"""
+            $ErrorActionPreference = 'SilentlyContinue'
+            $pidToWait = {{Environment.ProcessId}}
+            for ($i = 0; $i -lt 40; $i++) {
+                if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) { break }
+                Start-Sleep -Milliseconds 250
+            }
+            Get-Process -Name 'NyxLink-Windows','sunshine' -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep -Milliseconds 500
+            Expand-Archive -LiteralPath '{{zipPath.Replace("'", "''")}}' -DestinationPath '{{installDir.Replace("'", "''")}}' -Force
+            Remove-Item -LiteralPath '{{zipPath.Replace("'", "''")}}' -Force
+            Start-Process -FilePath '{{exePath.Replace("'", "''")}}' -WorkingDirectory '{{installDir.Replace("'", "''")}}'
+            Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force
+            """;
+        File.WriteAllText(psScriptPath, script);
+
+        Process.Start(new ProcessStartInfo("powershell.exe", $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{psScriptPath}\"")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true
+        });
+        return true;
+    }
 }

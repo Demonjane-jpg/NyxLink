@@ -68,6 +68,11 @@ public final class BedMirrorControls {
     private final Runnable volumeLongPress=()->{volumeHeld=true;media(volumeDirection>0?"volumeUp":"volumeDown");};
     private final Runnable fade = () -> { if (!controlsPinned && !switchingMonitor && !privacy && editor != null && !editor.isShown()) setVisible(false); };
     private final Runnable parkCursorRunnable = this::parkCursor;
+    private NyxChatAudioPlayer chatAudioPlayer;
+    private NyxScrollRailOverlay scrollRail;
+    private NyxBedRemoteOverlay bedRemote;
+    private TextView edgeHud;
+    private final Runnable hideEdgeHud = () -> { if (edgeHud != null) edgeHud.setVisibility(View.GONE); };
 
     public void parkCursor() {
         if (!canControl() || (editor != null && editor.isShown())) return;
@@ -138,6 +143,9 @@ public final class BedMirrorControls {
         add(row,"Keyboard",this::keyboard);
         add(row,"Audio",this::audioMenu);
         add(row,"Cinema",this::cinemaMenu);
+        add(row,"Bed Remote",this::toggleBedRemote);
+        add(row,"Scroll Bar",this::toggleScrollRail);
+        add(row,"Apps",this::windowSwitcherMenu);
         add(row,"Hide Controls",this::parkCursor);
         add(row,"Touch mode",()-> { releaseInput(); trackpad=!trackpad; prefs.edit().putBoolean("trackpad",trackpad).apply(); toast(trackpad?"Trackpad mode":"Direct touch mode"); });
         add(row,"Touch Lock",()-> { hideKeyboard();releaseInput(); locked=true; unlock.setVisibility(View.VISIBLE); toast("Touch locked. Hold Unlock to unlock; double-tap still restores controls."); });
@@ -151,6 +159,52 @@ public final class BedMirrorControls {
         unlock=new TextView(activity); unlock.setText("Hold to unlock"); unlock.setTextColor(Color.WHITE); unlock.setTextSize(16); unlock.setPadding(18,16,18,16); unlock.setBackgroundColor(0xEE34445B); unlock.setContentDescription("Hold to unlock remote touch"); unlock.setVisibility(View.GONE);
         FrameLayout.LayoutParams corner=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.END); corner.setMargins(8,8,12,12); layer.addView(unlock,corner);
         unlock.setOnLongClickListener(v->{ locked=false; unlock.setVisibility(View.GONE); setVisible(true); toast("Touch unlocked"); return true; });
+
+        chatAudioPlayer = new NyxChatAudioPlayer(activity);
+
+        scrollRail = new NyxScrollRailOverlay(activity, new NyxScrollRailOverlay.Listener() {
+            @Override public boolean canControl() { return BedMirrorControls.this.canControl(); }
+            @Override public void onScrollDelta(short delta) {
+                if (BedMirrorControls.this.canControl()) conn.sendMouseHighResScroll(delta);
+            }
+            @Override public void onHold2xStart() {
+                if (!BedMirrorControls.this.canControl()) return;
+                cancelCursorPark();
+                conn.sendMousePosition((short) 15000, (short) 15000, (short) 30000, (short) 30000);
+                conn.sendMouseButtonDown((byte) 1);
+            }
+            @Override public void onHold2xEnd() {
+                try { conn.sendMouseButtonUp((byte) 1); } catch (Exception ignored) { }
+            }
+            @Override public void onCollapsedChanged(boolean collapsed) {
+                prefs.edit().putBoolean("scrollRailCollapsed", collapsed).apply();
+            }
+        });
+        boolean showRail = prefs.getBoolean("scrollRailEnabled", false);
+        scrollRail.setVisibility(showRail ? View.VISIBLE : View.GONE);
+        scrollRail.setCollapsed(prefs.getBoolean("scrollRailCollapsed", false));
+        layer.addView(scrollRail, scrollRail.createOverlayLayoutParams());
+
+        bedRemote = new NyxBedRemoteOverlay(activity, new NyxBedRemoteOverlay.Actions() {
+            @Override public void onRewind() { chord("Left"); }
+            @Override public void onPlayPause() { chord("Space"); }
+            @Override public void onForward() { chord("Right"); }
+            @Override public void onVolumeDown() { media("volumeDown"); }
+            @Override public void onVolumeUp() { media("volumeUp"); }
+            @Override public void onMute() { media("speakerMute"); }
+            @Override public void onFullscreen() { chord("F11"); }
+            @Override public void onHide() { bedRemote.setVisibility(View.GONE); }
+        });
+        bedRemote.setVisibility(View.GONE);
+        layer.addView(bedRemote, bedRemote.createOverlayLayoutParams());
+
+        edgeHud = new TextView(activity);
+        edgeHud.setTextColor(Color.WHITE);
+        edgeHud.setTextSize(15f);
+        edgeHud.setPadding(dp(16), dp(10), dp(16), dp(10));
+        edgeHud.setBackgroundColor(0xCC070B1E);
+        edgeHud.setVisibility(View.GONE);
+        layer.addView(edgeHud, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
         LinearLayout ime=new LinearLayout(activity) {
             private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
             private final RectF rect=new RectF();
@@ -716,13 +770,16 @@ public final class BedMirrorControls {
         try { KeyChord chord=KeyChord.parse(combination);sendKey(chord.key,chord.modifiers); }catch(Exception e){toast("Use a shortcut like Ctrl+Shift+M or Alt+Tab.");}
     }
     private void quickActions() {
-        String[] choices={"Discord mute (configured shortcut)","F11 — browser fullscreen","Alt+Tab","Escape","Show desktop","Play / Pause","Lock Windows","Remote double-click","Copy","Paste","Select all","Paste phone clipboard","Configure custom buttons","Configure Discord shortcut","Custom 1: "+prefs.getString("custom1","Ctrl+Shift+M"),"Custom 2: "+prefs.getString("custom2","Ctrl+L"),"Custom 3: "+prefs.getString("custom3","Alt+Enter"),"Hide Player Controls"};
+        String[] choices={"Discord mute (configured shortcut)","F11 — browser fullscreen","Alt+Tab","Escape","Show desktop","Play / Pause","Lock Windows","Remote double-click","Copy","Paste","Select all","Send phone clipboard to PC","Copy PC clipboard to phone","Configure custom buttons","Configure Discord shortcut","Custom 1: "+prefs.getString("custom1","Ctrl+Shift+M"),"Custom 2: "+prefs.getString("custom2","Ctrl+L"),"Custom 3: "+prefs.getString("custom3","Alt+Enter"),"Hide Player Controls","Switch PC App","PC Power (Sleep / Shutdown / Lock)"};
         NyxMenuDialog.showActionList(activity, "Quick actions", choices, w -> {
             switch(w){case 0:chord(prefs.getString("discord","Ctrl+Shift+M"));break;case 1:chord("F11");break;case 2:chord("Alt+Tab");break;case 3:chord("Escape");break;case 4:chord("Win+D");break;case 5:media("playPause");break;case 6:media("lock");break;case 7:click((byte)1);ui.postDelayed(()->click((byte)1),90);break;case 8:chord("Ctrl+C");break;case 9:chord("Ctrl+V");break;case 10:chord("Ctrl+A");break;
-                case 11:if(canControl()){android.content.ClipboardManager clip=(android.content.ClipboardManager)activity.getSystemService(Context.CLIPBOARD_SERVICE);if(clip.hasPrimaryClip()){editor.invalidateContext();conn.sendUtf8Text(clip.getPrimaryClip().getItemAt(0).coerceToText(activity).toString());}}break;
-                case 12:NyxMenuDialog.showActionList(activity, "Choose a custom button", new String[]{"Custom 1","Custom 2","Custom 3"}, index -> customShortcut(index+1));break;case 13:shortcut(true);break;
-                case 14:chord(prefs.getString("custom1","Ctrl+Shift+M"));break;case 15:chord(prefs.getString("custom2","Ctrl+L"));break;case 16:chord(prefs.getString("custom3","Alt+Enter"));break;
-                case 17:parkCursor();toast("Player controls hidden");break;
+                case 11:sendPhoneClipboardToPc();break;
+                case 12:copyPcClipboardToPhone();break;
+                case 13:NyxMenuDialog.showActionList(activity, "Choose a custom button", new String[]{"Custom 1","Custom 2","Custom 3"}, index -> customShortcut(index+1));break;case 14:shortcut(true);break;
+                case 15:chord(prefs.getString("custom1","Ctrl+Shift+M"));break;case 16:chord(prefs.getString("custom2","Ctrl+L"));break;case 17:chord(prefs.getString("custom3","Alt+Enter"));break;
+                case 18:parkCursor();toast("Player controls hidden");break;
+                case 19:windowSwitcherMenu();break;
+                case 20:powerMenu();break;
             }
         });
     }
@@ -923,8 +980,137 @@ public final class BedMirrorControls {
                 () -> { chord("F11"); parkCursor(); }
         );
     }
+    private void toggleBedRemote() {
+        if (bedRemote == null) return;
+        boolean show = bedRemote.getVisibility() != View.VISIBLE;
+        bedRemote.setVisibility(show ? View.VISIBLE : View.GONE);
+        toast(show ? "Bed Remote shown" : "Bed Remote hidden");
+    }
+    private void toggleScrollRail() {
+        if (scrollRail == null) return;
+        boolean show = scrollRail.getVisibility() != View.VISIBLE;
+        scrollRail.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show) scrollRail.setCollapsed(false);
+        else scrollRail.releaseHold2x();
+        prefs.edit().putBoolean("scrollRailEnabled", show).apply();
+        toast(show ? "Vertical Scroll Bar shown (hold middle 2x for speed)" : "Vertical Scroll Bar hidden");
+    }
+    private void showEdgeHud(String text) {
+        if (edgeHud == null) return;
+        edgeHud.setText(text);
+        edgeHud.setVisibility(View.VISIBLE);
+        ui.removeCallbacks(hideEdgeHud);
+        ui.postDelayed(hideEdgeHud, 900);
+    }
+    private void sendPhoneClipboardToPc() {
+        android.content.ClipboardManager clip = (android.content.ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (clip == null || !clip.hasPrimaryClip()) { toast("Phone clipboard is empty."); return; }
+        String text = clip.getPrimaryClip().getItemAt(0).coerceToText(activity).toString();
+        request(() -> {
+            api.post("clipboard", new JSONObject().put("text", text));
+            ui.post(() -> toast("Copied phone clipboard to PC."));
+        });
+    }
+    private void copyPcClipboardToPhone() {
+        request(() -> {
+            JSONObject res = api.get("clipboard");
+            String text = res.optString("text", "");
+            ui.post(() -> {
+                if (text.isEmpty()) { toast("PC clipboard is empty."); return; }
+                android.content.ClipboardManager clip = (android.content.ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (clip != null) {
+                    clip.setPrimaryClip(android.content.ClipData.newPlainText("NyxLink PC Clipboard", text));
+                    toast("Copied PC clipboard to phone!");
+                }
+            });
+        });
+    }
+    private void windowSwitcherMenu() {
+        request(() -> {
+            JSONObject res = api.get("windows");
+            org.json.JSONArray arr = res.optJSONArray("windows");
+            ui.post(() -> {
+                if (arr == null || arr.length() == 0) { toast("No open PC windows found."); return; }
+                String[] labels = new String[arr.length()];
+                long[] hwnds = new long[arr.length()];
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject w = arr.optJSONObject(i);
+                    String title = w != null ? w.optString("title", "Window") : "Window";
+                    String proc = w != null ? w.optString("processName", "") : "";
+                    labels[i] = proc.isEmpty() ? title : (proc + " — " + title);
+                    hwnds[i] = w != null ? w.optLong("hwnd", 0L) : 0L;
+                }
+                NyxMenuDialog.showActionList(activity, "Switch PC App", labels, idx -> {
+                    long targetHwnd = hwnds[idx];
+                    request(() -> {
+                        api.post("windows/focus", new JSONObject().put("hwnd", targetHwnd));
+                        ui.post(() -> toast("Switched to " + labels[idx]));
+                    });
+                });
+            });
+        });
+    }
+    private void powerMenu() {
+        String[] choices = {"Lock Windows PC", "Put PC to Sleep", "Shut Down PC"};
+        NyxMenuDialog.showActionList(activity, "PC Power Controls", choices, idx -> {
+            if (idx == 0) {
+                request(() -> { api.post("power", new JSONObject().put("action", "lock")); ui.post(() -> toast("PC locked.")); });
+            } else {
+                String action = idx == 1 ? "sleep" : "shutdown";
+                String verb = idx == 1 ? "put your PC to sleep" : "shut down your PC";
+                NyxMenuDialog.showConfirmation(activity, "Confirm PC Power Action",
+                        "Are you sure you want to " + verb + "?",
+                        idx == 1 ? "Sleep PC" : "Shut Down", "Cancel", () -> {
+                    intentional = true;
+                    request(() -> {
+                        api.post("power", new JSONObject().put("action", action));
+                        ui.post(() -> { toast(idx == 1 ? "Putting PC to sleep..." : "Shutting down PC..."); activity.finish(); });
+                    });
+                });
+            }
+        });
+    }
+    private void presetsMenu() {
+        String[] presets = {
+            "Cinema / Bed (60 FPS, auto-hide controls, dim screen)",
+            "Desk Control (Sharpness, direct touch, normal brightness)",
+            "Remote / Low-Bandwidth (720p / 30 FPS for away from home)"
+        };
+        NyxMenuDialog.showActionList(activity, "Quick Viewing Presets", presets, idx -> {
+            if (idx == 0) {
+                prefs.edit().putBoolean("autoHideControls", true).putFloat("brightness", 0.35f).putInt("quality", 1).apply();
+                setBrightness(0.35f);
+                if (bedRemote != null) bedRemote.setVisibility(View.VISIBLE);
+                toast("Cinema / Bed preset applied");
+            } else if (idx == 1) {
+                trackpad = false;
+                prefs.edit().putBoolean("trackpad", false).putBoolean("autoHideControls", false).putFloat("brightness", -1f).putInt("quality", 2).apply();
+                setBrightness(-1f);
+                cancelCursorPark();
+                if (bedRemote != null) bedRemote.setVisibility(View.GONE);
+                toast("Desk Control preset applied");
+            } else if (idx == 2) {
+                prefs.edit().putInt("quality", 0).putBoolean("autoQuality", true).apply();
+                toast("Remote / Low-Bandwidth preset applied — reconnecting...");
+                reconnect();
+            }
+        });
+    }
+    private void saveLearnedMac(String mac) {
+        if (mac == null || mac.trim().isEmpty() || pcFingerprint == null || pcFingerprint.isEmpty()) return;
+        SharedPreferences pairings = activity.getSharedPreferences("nyxlink-pcs", Context.MODE_PRIVATE);
+        String raw = pairings.getString(pcFingerprint, null);
+        if (raw == null) return;
+        try {
+            JSONObject obj = new JSONObject(raw);
+            if (!mac.trim().equalsIgnoreCase(obj.optString("macAddress", ""))) {
+                obj.put("macAddress", mac.trim());
+                pairings.edit().putString(pcFingerprint, obj.toString()).apply();
+            }
+        } catch (Exception ignored) { }
+    }
     private void options() {
-        String[] choices={"Windows volume +","Windows volume −","Windows speaker mute","Windows microphone mute","Previous track","Next track","Phone audio on / off","Brightness","Cursor sensitivity","Fit / reset zoom","Locate cursor","View Only on / off","Pin controls on / off","Picture in picture","Battery mode (720p / 30)","Phone volume long-press controls PC","Prevent PC sleep while viewing","Keep phone awake while viewing","Automatic stream quality","Phone playback volume","Connection details","Click indicator on / off","Remote Access","Cinema Mode (Watch Shows)","Auto-hide player controls on / off"};
+        String[] choices={"Windows volume +","Windows volume −","Windows speaker mute","Windows microphone mute","Previous track","Next track","Phone audio on / off","Brightness","Cursor sensitivity","Fit / reset zoom","Locate cursor","View Only on / off","Pin controls on / off","Picture in picture","Battery mode (720p / 30)","Phone volume long-press controls PC","Prevent PC sleep while viewing","Keep phone awake while viewing","Automatic stream quality","Phone playback volume","Connection details","Click indicator on / off","Remote Access","Cinema Mode (Watch Shows)","Auto-hide player controls on / off","Quick Viewing Presets","Edge-swipe brightness & volume on / off","Vertical Scroll Bar (Shorts / 2x) on / off","Bed Remote overlay on / off","PC Power (Sleep / Shutdown / Lock)"};
         NyxMenuDialog.showActionList(activity, "Viewing options", choices, w -> {
             switch(w){case 0:media("volumeUp");break;case 1:media("volumeDown");break;case 2:media("speakerMute");break;case 3:media("microphoneMute");break;case 4:media("previous");break;case 5:media("next");break;
                 case 6:boolean audio=!prefs.getBoolean("phoneAudio",true);prefs.edit().putBoolean("phoneAudio",audio).apply();com.limelight.binding.audio.AndroidAudioRenderer.updateVolume(activity);toast(audio?"Phone audio enabled":"Phone audio disabled");break;
@@ -955,8 +1141,17 @@ public final class BedMirrorControls {
                     boolean autoHide=!prefs.getBoolean("autoHideControls",true);
                     prefs.edit().putBoolean("autoHideControls",autoHide).apply();
                     if(!autoHide)cancelCursorPark();
-                    toast(autoHide?"Auto-hide player controls enabled (2s timer)":"Auto-hide player controls disabled");
+                    toast(autoHide?"Auto-hide player controls enabled":"Auto-hide player controls disabled");
                     break;
+                case 25:presetsMenu();break;
+                case 26:
+                    boolean edgeGest=!prefs.getBoolean("edgeGestures",true);
+                    prefs.edit().putBoolean("edgeGestures",edgeGest).apply();
+                    toast(edgeGest?"Edge-swipe brightness & volume enabled":"Edge-swipe brightness & volume disabled");
+                    break;
+                case 27:toggleScrollRail();break;
+                case 28:toggleBedRemote();break;
+                case 29:powerMenu();break;
             }
         });
     }
@@ -1200,10 +1395,22 @@ public final class BedMirrorControls {
         if(connectivityManager!=null)activeNetwork=connectivityManager.getActiveNetwork();
         String statusPrefix = connectedRemotely ? CompanionClient.STATUS_CONNECTED_REMOTELY : CompanionClient.STATUS_CONNECTED_LOCALLY;
         state.setText(statusPrefix+" · "+(trackpad?"Trackpad":"Direct touch")+" · double-tap controls");
+        if (chatAudioPlayer != null && api != null) {
+            chatAudioPlayer.start(api);
+        }
+        if (api != null) {
+            network.execute(() -> {
+                try {
+                    JSONObject st = api.get("status", 2000);
+                    saveLearnedMac(st.optString("macAddress", ""));
+                } catch (Exception ignored) { }
+            });
+        }
         ui.postDelayed(()->restoreLiveMonitor(5),1000);
     }
     public void connectionLost(String why){
         ready=false;switchingMonitor=false;releaseInput();
+        if (chatAudioPlayer != null) chatAudioPlayer.stop();
         if(destroyed||intentional||privacy)return;
         reconnecting=true;connectionUnavailable=false;
         activity.bedStop();
@@ -1262,7 +1469,7 @@ public final class BedMirrorControls {
             }
         });
     }
-    public void releaseInput(){if(gestures!=null)gestures.release();clearModifiers();for(int key:new int[]{0x10,0x11,0x12,0x5B,0x5C,0xA0,0xA1,0xA2,0xA3,0xA4,0xA5})conn.sendKeyboardInput((short)(0x8000|key),KeyboardPacket.KEY_UP,(byte)0,(byte)0);}
+    public void releaseInput(){if(scrollRail!=null)scrollRail.releaseHold2x();if(gestures!=null)gestures.release();clearModifiers();for(int key:new int[]{0x10,0x11,0x12,0x5B,0x5C,0xA0,0xA1,0xA2,0xA3,0xA4,0xA5})conn.sendKeyboardInput((short)(0x8000|key),KeyboardPacket.KEY_UP,(byte)0,(byte)0);}
     public void destroy(){
         releaseInput();destroyed=true;reconnecting=false;
         ui.removeCallbacksAndMessages(null);
@@ -1270,6 +1477,7 @@ public final class BedMirrorControls {
         com.limelight.binding.audio.AndroidAudioRenderer.setPrivacyMuted(false);
         com.limelight.binding.audio.AndroidAudioRenderer.restoreNormalAudioRouting(activity);
         NyxMicManager.getInstance().stopStreaming();
+        if(chatAudioPlayer!=null)chatAudioPlayer.stop();
         if(api!=null)network.execute(()->{try{api.post("session",new JSONObject().put("active",false).put("preventSleep",false));}catch(Exception ignored){}});
         network.shutdown();
     }
@@ -1285,6 +1493,8 @@ public final class BedMirrorControls {
         float x,y,downX,downY,secondX,secondY,rightClickX,rightClickY;
         float lastDistance,pinchStartDistance,lastCenterY,lastCenterX,mouseX,mouseY;
         boolean drag,moved,multi,pinching,locate,controlTap,longAction,twoFingerTap,showFinger;
+        int edgeMode; // 0=none, 1=left brightness, 2=right volume
+        float edgeStartValue;
         long clickedUntil;
         final Paint paint=new Paint(3);
         GestureSurface(Context c){super(c);setContentDescription("Remote desktop. Double-tap to hide or restore controls.");setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
@@ -1328,6 +1538,39 @@ public final class BedMirrorControls {
                 requestUnbufferedDispatch(e);
                 x=downX=e.getX();y=downY=e.getY();
                 moved=multi=pinching=controlTap=longAction=twoFingerTap=false;
+                edgeMode=0;
+                if(prefs.getBoolean("edgeGestures",true)&&getWidth()>0){
+                    float edgeBand=Math.max(dp(24),getWidth()*0.07f);
+                    if(downX<=edgeBand){
+                        edgeMode=1;
+                        edgeStartValue=Math.max(0.05f,prefs.getFloat("brightness",0.5f));
+                    } else if(downX>=getWidth()-edgeBand&&(scrollRail==null||!scrollRail.isExpandedAndVisible())){
+                        edgeMode=2;
+                        edgeStartValue=prefs.getFloat("phoneVolume",1f);
+                    }
+                }
+            }
+            if(edgeMode!=0&&e.getPointerCount()==1&&action==MotionEvent.ACTION_MOVE){
+                float dy=downY-e.getY(), dx=Math.abs(e.getX()-downX);
+                if(Math.abs(dy)>slop&&Math.abs(dy)>dx*1.3f){
+                    moved=true;
+                    float span=Math.max(dp(180),getHeight()*0.55f);
+                    float next=Math.max(0.02f,Math.min(1f,edgeStartValue+(dy/span)));
+                    if(edgeMode==1){
+                        setBrightness(next);
+                        prefs.edit().putFloat("brightness",next).apply();
+                        showEdgeHud("☀ Brightness: "+Math.round(next*100)+"%");
+                    } else {
+                        prefs.edit().putFloat("phoneVolume",next).apply();
+                        com.limelight.binding.audio.AndroidAudioRenderer.updateVolume(activity);
+                        showEdgeHud("🔊 Volume: "+Math.round(next*100)+"%");
+                    }
+                    return true;
+                }
+            }
+            if(edgeMode!=0&&(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL)&&moved){
+                edgeMode=0;
+                return true;
             }
             detector.onTouchEvent(e); // Always runs before Touch Lock / View Only filtering.
             if(controlTap||privacy)return true;

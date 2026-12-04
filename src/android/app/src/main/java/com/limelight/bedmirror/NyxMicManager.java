@@ -6,6 +6,8 @@ import android.content.pm.PackageManager;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
+import android.media.audiofx.AcousticEchoCanceler;
+import android.media.audiofx.NoiseSuppressor;
 import android.os.Build;
 import okhttp3.Response;
 import okhttp3.WebSocket;
@@ -45,6 +47,8 @@ public final class NyxMicManager {
     private final AtomicBoolean muted = new AtomicBoolean(false);
     private volatile float gain = 1.0f;
     private AudioRecord audioRecord;
+    private AcousticEchoCanceler echoCanceler;
+    private NoiseSuppressor noiseSuppressor;
     private Thread captureThread;
     private WebSocket webSocket;
     private MicStatusListener statusListener;
@@ -129,6 +133,18 @@ public final class NyxMicManager {
                 return;
             }
 
+            try {
+                int sessionId = audioRecord.getAudioSessionId();
+                if (AcousticEchoCanceler.isAvailable()) {
+                    echoCanceler = AcousticEchoCanceler.create(sessionId);
+                    if (echoCanceler != null) echoCanceler.setEnabled(true);
+                }
+                if (NoiseSuppressor.isAvailable()) {
+                    noiseSuppressor = NoiseSuppressor.create(sessionId);
+                    if (noiseSuppressor != null) noiseSuppressor.setEnabled(true);
+                }
+            } catch (Exception ignored) { }
+
             webSocket = client.newWebSocket("mic/stream", new WebSocketListener() {
                 @Override
                 public void onOpen(WebSocket ws, Response response) {
@@ -201,6 +217,14 @@ public final class NyxMicManager {
         if (captureThread != null) {
             captureThread.interrupt();
             captureThread = null;
+        }
+        if (echoCanceler != null) {
+            try { echoCanceler.release(); } catch (Exception ignored) {}
+            echoCanceler = null;
+        }
+        if (noiseSuppressor != null) {
+            try { noiseSuppressor.release(); } catch (Exception ignored) {}
+            noiseSuppressor = null;
         }
         if (audioRecord != null) {
             try {

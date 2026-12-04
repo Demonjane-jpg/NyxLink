@@ -53,6 +53,7 @@ public class AndroidAudioRenderer implements AudioRenderer {
                 }
             } catch (Exception ignored) {}
         }
+        com.limelight.bedmirror.NyxChatAudioPlayer.syncVolumeAndRouting(context);
     }
 
     public static synchronized void switchAudioOutputMode(Context context, boolean earpiece) {
@@ -61,6 +62,7 @@ public class AndroidAudioRenderer implements AudioRenderer {
         } else if (!earpiece && context != null) {
             restoreNormalAudioRouting(context);
         }
+        com.limelight.bedmirror.NyxChatAudioPlayer.syncVolumeAndRouting(context);
     }
 
     public static boolean isPrivacyMuted() {

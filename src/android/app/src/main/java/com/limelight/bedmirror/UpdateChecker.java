@@ -2,9 +2,12 @@ package com.limelight.bedmirror;
 
 import android.app.Activity;
 import android.app.DownloadManager;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Environment;
 import android.widget.Toast;
 
@@ -136,8 +139,32 @@ public final class UpdateChecker {
                     req.setMimeType("application/vnd.android.package-archive");
                     req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
                     req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
-                    dm.enqueue(req);
-                    Toast.makeText(activity, "Downloading NyxLink " + info.version + "... Tap the notification when done to install.", Toast.LENGTH_LONG).show();
+                    final long downloadId = dm.enqueue(req);
+                    final Context appCtx = activity.getApplicationContext();
+                    BroadcastReceiver onComplete = new BroadcastReceiver() {
+                        @Override
+                        public void onReceive(Context ctx, Intent intent) {
+                            long id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L);
+                            if (id != downloadId) return;
+                            try { appCtx.unregisterReceiver(this); } catch (Exception ignored) { }
+                            try {
+                                Uri apkUri = dm.getUriForDownloadedFile(downloadId);
+                                if (apkUri != null) {
+                                    Intent install = new Intent(Intent.ACTION_VIEW);
+                                    install.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                                    install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                                    appCtx.startActivity(install);
+                                }
+                            } catch (Exception ignored) { }
+                        }
+                    };
+                    IntentFilter filter = new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE);
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        appCtx.registerReceiver(onComplete, filter, Context.RECEIVER_EXPORTED);
+                    } else {
+                        appCtx.registerReceiver(onComplete, filter);
+                    }
+                    Toast.makeText(activity, "Downloading NyxLink " + info.version + "... Installer will open automatically when finished.", Toast.LENGTH_LONG).show();
                     return;
                 }
             }

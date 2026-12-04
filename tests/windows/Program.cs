@@ -119,6 +119,10 @@ finally { if (Directory.Exists(tempFirefoxRoot)) Directory.Delete(tempFirefoxRoo
 Check("update checker detects newer version", UpdateChecker.IsNewerVersion("v0.1.8", "0.1.7"));
 Check("update checker ignores same version", !UpdateChecker.IsNewerVersion("v0.1.7", "0.1.7"));
 Check("update checker ignores older version", !UpdateChecker.IsNewerVersion("v0.1.6", "0.1.7"));
+Check("system tools formats MAC address", SystemTools.FormatMac(new byte[] { 0xAA, 0xBB, 0xCC, 0x11, 0x22, 0x33 }) == "AA:BB:CC:11:22:33");
+Check("system tools detects local MAC address", SystemTools.GetMacAddressForIp(HostConfig.Addresses().FirstOrDefault()?.ToString()).Length == 17);
+Check("system tools enumerates open windows without crashing", SystemTools.ListOpenWindows() != null);
+Check("audio control checks separate communications endpoint", AudioControl.State() != null);
 if (args.Contains("--integration"))
 {
     File.WriteAllText(HostConfig.FilePath("state.json"),JsonSerializer.Serialize(new { root = new { uniqueid = "test", named_devices = new[] { new { name = "test", uuid = "test-id", cert = client.ExportCertificatePem(), enabled = true } } } }));

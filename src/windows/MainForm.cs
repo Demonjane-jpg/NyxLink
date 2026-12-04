@@ -37,14 +37,32 @@ public sealed class MainForm : Form
             await Task.Run(() => CinemaMode.Launch("bing"));
             status.Text = "Opened Microsoft Edge with your profile & DRM black-screen fix active.";
         }));
-        buttons.Controls.Add(Button("Fix Edge Black Screen", async () => {
+        Button? edgeFixBtn = null;
+        Button? otherBrowsersBtn = null;
+        void RefreshBrowserFixLabels()
+        {
+            if (edgeFixBtn != null)
+            {
+                bool fixActive = !CinemaMode.IsEdgeHardwareAccelerationEnabled();
+                edgeFixBtn.Text = fixActive ? "Edge Black Screen Fix: ON (Restore)" : "Edge Black Screen Fix: OFF (Fix Now)";
+            }
+            if (otherBrowsersBtn != null)
+            {
+                var others = CinemaMode.GetOtherInstalledBrowsers();
+                bool anyFixed = others.Count > 0 && others.Any(b => !CinemaMode.IsBrowserHardwareAccelerationEnabled(b));
+                otherBrowsersBtn.Text = anyFixed ? "Other Browsers Fix: ON (Toggle)" : "Other Browsers Fix: OFF (Fix Now)";
+            }
+        }
+        edgeFixBtn = Button("Edge Black Screen Fix", async () => {
             var currentlyEnabled = CinemaMode.IsEdgeHardwareAccelerationEnabled();
             var nextEnabled = !currentlyEnabled;
-            status.Text = nextEnabled ? "Re-enabling Edge graphics acceleration and restarting Edge..." : "Disabling Edge graphics acceleration (keeping tabs) so shows never go black...";
+            status.Text = nextEnabled ? "Re-enabling default Edge graphics and restarting Edge..." : "Applying smooth Edge black-screen fix (keeping tabs & YouTube GPU speed)...";
             await Task.Run(() => CinemaMode.SetEdgeHardwareAcceleration(nextEnabled, restartBrowser: true));
-            status.Text = nextEnabled ? "Edge graphics acceleration restored." : "Edge DRM black-screen fix applied! Edge restarted with your tabs.";
-        }));
-        buttons.Controls.Add(Button("Fix Other Browsers", async () => {
+            RefreshBrowserFixLabels();
+            status.Text = nextEnabled ? "Edge default graphics restored." : "Edge DRM black-screen fix ON! Edge restarted with your tabs.";
+        });
+        buttons.Controls.Add(edgeFixBtn);
+        otherBrowsersBtn = Button("Other Browsers Fix", async () => {
             var others = CinemaMode.GetOtherInstalledBrowsers();
             if (others.Count == 0)
             {
@@ -56,8 +74,11 @@ public sealed class MainForm : Form
             var names = string.Join(", ", others.Select(b => b.Name));
             status.Text = (nextEnabled ? "Restoring graphics acceleration for: " : "Applying black-screen fix for: ") + names + "...";
             await Task.Run(() => CinemaMode.SetAllOtherBrowsersHardwareAcceleration(nextEnabled, restartRunningOnly: true));
-            status.Text = (nextEnabled ? "Graphics acceleration restored for: " : "Black-screen fix applied for: ") + names + "!";
-        }));
+            RefreshBrowserFixLabels();
+            status.Text = (nextEnabled ? "Graphics acceleration restored for: " : "Black-screen fix ON for: ") + names + "!";
+        });
+        buttons.Controls.Add(otherBrowsersBtn);
+        RefreshBrowserFixLabels();
         buttons.Controls.Add(Button("Check for Updates", () => CheckForUpdatesAsync(silent: false)));
         buttons.Controls.Add(Button("Developer Dashboard", () => { new DeveloperDashboardForm().Show(); return Task.CompletedTask; }));
         root.Controls.Add(buttons); root.Controls.Add(status);
@@ -78,7 +99,9 @@ public sealed class MainForm : Form
         tray.ContextMenuStrip.Items.Add("Developer Dashboard", null, (_, _) => { new DeveloperDashboardForm().Show(); });
         tray.ContextMenuStrip.Items.Add("Exit", null, (_, _) => { Close(); });
         tray.DoubleClick += (_, _) => { Show(); WindowState = FormWindowState.Normal; Activate(); };
-        host.Message += line => { if (!IsDisposed && IsHandleCreated) BeginInvoke(() => { log.AppendText(line + Environment.NewLine); if (log.TextLength > 16000) log.Text = log.Text[^10000..]; }); };
+        Action<string> appendLog = line => { if (!IsDisposed && IsHandleCreated) BeginInvoke(() => { log.AppendText(line + Environment.NewLine); if (log.TextLength > 16000) log.Text = log.Text[^10000..]; }); };
+        host.Message += appendLog;
+        Diagnostics.Logged += appendLog;
         refresh.Tick += async (_, _) =>
         {
             if (busy) return;
@@ -239,7 +262,7 @@ public sealed class MainForm : Form
             if (IsDisposed || !IsHandleCreated) return;
             var answer = MessageBox.Show(
                 this,
-                $"A new version of NyxLink ({update.Version}) is available!\n\nYou are currently running v{UpdateChecker.CurrentVersion}.\n\nClick Yes to download the update now.",
+                $"A new version of NyxLink ({update.Version}) is available!\n\nYou are currently running v{UpdateChecker.CurrentVersion}.\n\nClick Yes to download and install the update in place automatically (your pairings and settings are kept).",
                 "NyxLink Update Available",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Information);
@@ -250,10 +273,16 @@ public sealed class MainForm : Form
                 {
                     if (!IsDisposed && IsHandleCreated) status.Text = $"Downloading NyxLink {update.Version}... {pct}%";
                 });
-                var path = await UpdateChecker.DownloadUpdateAsync(update, progress);
-                status.Text = path != null
-                    ? $"Downloaded {Path.GetFileName(path)} to Downloads! Extract and run to finish updating."
-                    : "Opened NyxLink release page in browser.";
+                var applying = await UpdateChecker.DownloadAndApplyInPlaceAsync(update, progress);
+                if (applying)
+                {
+                    status.Text = $"Installing NyxLink {update.Version} and restarting...";
+                    Close();
+                }
+                else
+                {
+                    status.Text = "Opened NyxLink release page in browser.";
+                }
             }
         }
         catch (Exception ex)

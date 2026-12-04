@@ -35,7 +35,7 @@ public sealed class CompanionApi : IAsyncDisposable
             try { await next(context); }
             catch (Exception e) { if (!context.Response.HasStarted) { context.Response.StatusCode = 400; await context.Response.WriteAsJsonAsync(new { error = e.Message }); } }
         });
-        app.MapGet("/v1/status", () => new { protocolVersion = 1, running = host.Ready, privacy = host.Privacy, monitor = host.Selected, audio = AudioControl.Status(), remoteAddress = HostConfig.RemoteAddresses().FirstOrDefault()?.ToString() ?? "" });
+        app.MapGet("/v1/status", () => new { protocolVersion = 1, running = host.Ready, privacy = host.Privacy, monitor = host.Selected, audio = AudioControl.Status(), remoteAddress = HostConfig.RemoteAddresses().FirstOrDefault()?.ToString() ?? "", macAddress = SystemTools.GetMacAddressForIp(host.Address) });
         app.MapGet("/v1/reports", () => Results.Ok(ReportStore.GetAll()));
         app.MapGet("/v1/reports/summary", () => Results.Ok(ReportStore.GetSummary()));
         app.MapPost("/v1/reports", (ReportItem report) => {
@@ -66,6 +66,21 @@ public sealed class CompanionApi : IAsyncDisposable
         app.MapPost("/v1/media", (MediaCommand command) => { AudioControl.Command(command.Action); return Results.Ok(AudioControl.Status()); });
         app.MapGet("/v1/audio/state", () => Results.Ok(AudioControl.State()));
         app.MapPost("/v1/audio/routing", (AudioRoutingCommand command) => { AudioControl.SetRoutingMode(command.Mode); return Results.Ok(AudioControl.State()); });
+        app.Map("/v1/audio/chat", async (HttpContext context) =>
+        {
+            if (!context.WebSockets.IsWebSocketRequest)
+            {
+                context.Response.StatusCode = 400;
+                return;
+            }
+            using var ws = await context.WebSockets.AcceptWebSocketAsync();
+            await ChatAudioCapture.StreamToWebSocketAsync(ws, context.RequestAborted);
+        });
+        app.MapPost("/v1/power", (PowerCommand command) => Results.Ok(SystemTools.ExecutePowerAction(command.Action)));
+        app.MapGet("/v1/clipboard", () => Results.Ok(new { text = SystemTools.GetClipboardText() }));
+        app.MapPost("/v1/clipboard", (ClipboardCommand command) => { SystemTools.SetClipboardText(command.Text ?? ""); return Results.Ok(new { success = true }); });
+        app.MapGet("/v1/windows", () => Results.Ok(new { windows = SystemTools.ListOpenWindows() }));
+        app.MapPost("/v1/windows/focus", (WindowFocusCommand command) => Results.Ok(new { focused = SystemTools.FocusWindow(command.Hwnd) }));
         app.MapGet("/v1/cinema/guide", () => Results.Ok(CinemaMode.GuideInfo()));
         app.MapGet("/v1/cinema/status", () => Results.Ok(new
         {
@@ -128,5 +143,8 @@ public sealed class CompanionApi : IAsyncDisposable
     public sealed record CinemaLaunchCommand(string? Service, string? Url);
     public sealed record EdgeHwAccelCommand(bool Enabled, bool Restart = true);
     public sealed record BrowserHwAccelCommand(string BrowserId, bool Enabled, bool Restart = true);
+    public sealed record PowerCommand(string Action);
+    public sealed record ClipboardCommand(string? Text);
+    public sealed record WindowFocusCommand(long Hwnd);
     public sealed record SessionCommand(bool Active, bool PreventSleep);
 }
